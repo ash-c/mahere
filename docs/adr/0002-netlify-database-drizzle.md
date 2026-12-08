@@ -14,9 +14,9 @@ Options considered:
 
 ## Decision
 
-Use Netlify Database with Drizzle ORM through `drizzle-orm/netlify-db` and `@netlify/database`.
+Use Netlify Database with `@netlify/database` (`getDatabase()`) and Drizzle ORM (`drizzle-orm/neon-http` when `driver === 'serverless'` and `drizzle-orm/node-postgres` when `driver === 'server'`).
 
-- Pin `drizzle-orm` and `drizzle-kit` to exact `@beta` version `1.0.0-beta.24` (published `2026-04-30`, more than 7 days old), which includes `drizzle-orm/netlify-db`.
+- Pin `drizzle-orm` and `drizzle-kit` to exact `@beta` version `1.0.0-beta.24` (published `2026-04-30`, more than 7 days old). `drizzle-orm/netlify-db` in `1.0.0-beta.24` has a serverless-mode bug with `@neondatabase/serverless@^1.1.0` (calling `httpClient(...)` instead of `httpClient.query(...)`), so `src/server/db/client.ts` dispatches `getDatabase()` directly to `drizzle-orm/neon-http` and `drizzle-orm/node-postgres`.
 - Generate SQL migrations into `netlify/database/migrations/` using `npm run db:generate` and commit them so Netlify applies them automatically on deploy.
 - Never run `drizzle-kit push` or `drizzle-kit migrate` against a hosted database.
 - Run server tests against `@netlify/database-dev` (`NetlifyDB.start()` + `applyMigrations`).
