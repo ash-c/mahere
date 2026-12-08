@@ -1,0 +1,54 @@
+import { Badge, Box, Heading, HStack, Text, VStack } from '@chakra-ui/react';
+import { useQuery } from '@tanstack/react-query';
+import { createFileRoute } from '@tanstack/react-router';
+import { fetchHealth } from '../api/health.js';
+
+const HomePage = () => {
+  const health = useQuery({
+    queryKey: ['health'],
+    queryFn: fetchHealth,
+    retry: false,
+  });
+
+  return (
+    <Box maxW="2xl" mx="auto" py={16} px={6}>
+      <VStack align="start" gap={6}>
+        <VStack align="start" gap={2}>
+          <Heading as="h1" size="3xl">
+            Mahere
+          </Heading>
+          <Text color="fg.muted" fontSize="lg">
+            Task tracker for solo developers.
+          </Text>
+        </VStack>
+
+        <Box borderWidth="1px" borderRadius="md" p={4} w="full">
+          <VStack align="start" gap={2}>
+            <Heading as="h2" size="md">
+              API health
+            </Heading>
+            {health.isPending && <Text>Checking API health...</Text>}
+            {health.isSuccess && (
+              <HStack gap={3} wrap="wrap">
+                <Badge colorPalette="green">Healthy</Badge>
+                <Text>
+                  Environment: {health.data.env} | Database: {health.data.db}
+                </Text>
+              </HStack>
+            )}
+            {health.isError && (
+              <HStack gap={3} wrap="wrap">
+                <Badge colorPalette="red">Unhealthy</Badge>
+                <Text>API health check failed.</Text>
+              </HStack>
+            )}
+          </VStack>
+        </Box>
+      </VStack>
+    </Box>
+  );
+};
+
+export const Route = createFileRoute('/')({
+  component: HomePage,
+});

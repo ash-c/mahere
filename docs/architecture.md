@@ -1,0 +1,117 @@
+# Mahere architecture
+
+Mahere is a public SaaS task tracker for solo developers. Each account is isolated (no teams or sharing): one user has many projects, and one project has many items.
+
+## Surfaces
+
+| Surface              | Path                                          | Auth                                                                              | Contents                                                                                                                                                     |
+| -------------------- | --------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web UI (SPA)         | `/*`                                          | Session cookie                                                                    | Static Vite + React 19 SPA on Netlify CDN with SPA fallback. Calls both the public and private APIs.                                                         |
+| Public API           | `/api/v1/*`                                   | `Authorization: Bearer mahere_...` API key or session cookie                      | Projects, project statuses, items. Nothing else.                                                                                                             |
+| Private app API      | `/api/app/*`                                  | Session cookie only; API keys rejected (401); same-origin/CSRF check on mutations | Account/profile, account status template, API keys, webhooks + delivery logs, billing (checkout, portal, entitlements and usage), support reports, settings. |
+| Auth                 | `/api/auth/*`                                 | n/a                                                                               | Better Auth handler, including the Polar plugin's signature-verified webhook receiver.                                                                       |
+| Health               | `/api/health`                                 | none                                                                              | Liveness and database connectivity check.                                                                                                                    |
+| MCP                  | `/mcp` (POST only, stateless Streamable HTTP) | Bearer API key (Better Auth MCP/OAuth 2.1 later)                                  | Exactly the public API operations exposed as MCP tools.                                                                                                      |
+| Webhook delivery     | Event-driven                                  | Signs outbound requests with HMAC-SHA256                                          | Async Workloads function (fallback: background function + scheduled retry sweep).                                                                            |
+| PostHog ingest proxy | `/ingest/*`                                   | n/a                                                                               | Netlify proxy rewrite to `us.i.posthog.com` (and `us-assets.i.posthog.com` for static assets).                                                               |
+
+## Public API and MCP parity
+
+The public surface is defined once in an operation registry (`src/server/operations/`, built in the Public API plan) so REST, MCP, and OpenAPI cannot drift:
+
+- `src/server/http/public.ts` mounts every registered operation under `/api/v1`.
+- `src/server/mcp/server.ts` registers every operation as an MCP tool.
+- The OpenAPI specification is generated from the same registry.
+- A test asserts that the set of REST operations equals the set of MCP tools.
+- Private routes in `src/server/http/app-routes/` are plain Hono routes and are never added to the registry.
+
+Planned public operations:
+
+- **Projects:** list, get, create, update, archive, unarchive, delete.
+- **Project statuses:** list (resolved from account template when uncustomised), create, update, reorder, delete (requires `reassignTo`).
+- **Items:** list (filter by status, category, priority, or text), get by id or `KEY-123`, create, update, move (status + rank), delete.
+
+## Layering
+
+```text
+src/web/                 React SPA -> typed clients for /api/v1 and /api/app
+  observability/         PostHog browser init, error boundary, replay masking config
+  support/               Featurebase Messenger loader, "Report a problem" dialog
+src/shared/              Zod schemas and types shared by web, API, and MCP
+src/server/
+  db/                    Drizzle schema and client
+  services/              Domain logic; sole layer touching DB; all queries scoped by user_id
+  entitlements/          Plan definitions, limit checks, usage counts
+  operations/            Public operation registry (REST + MCP + OpenAPI)
+  http/                  Hono app: public.ts, app-routes/, middleware (auth, errors, rate limits)
+  mcp/                   MCP server built from operations
+  events/                Domain events -> webhook fan-out
+  observability/         posthog-node client and captureException helper used by onError
+netlify/functions/       Thin entry points: api.ts, mcp.ts, webhook-deliver.ts
+netlify/database/migrations/   Drizzle-generated SQL, auto-applied on deploy
+```
+
+Only the directories used by the foundation scaffold exist initially; later plans add the remaining directories when they implement them.
+
+## Statuses: account template with live inheritance
+
+- `statuses` rows belong to a user and either have `project_id = null` (the account template) or a specific `project_id` (a project override).
+- Default statuses (Backlog, Todo, In Progress, Done, Cancelled) map to fixed categories (`backlog`, `unstarted`, `started`, `done`, `cancelled`) and are seeded at sign-up.
+- While `projects.statuses_customized_at` is null, the project resolves to the account template and its items reference template status rows. Template edits apply live to all inheriting projects.
+- On the first status edit for a project, a single transaction copies the template rows into project-owned rows keeping the same `key`, remaps the project's items, sets `statuses_customized_at`, applies the edit, and emits `project.statuses_customized`.
+- Because status IDs change once on customisation, each status has a stable per-project `key` slug, items expose `status: { id, key, name, category }`, and writes accept `statusKey` or `statusId`.
+- Deleting any status requires a `reassignTo` target in the same transaction; at least one `unstarted` and one `done` status must remain.
+- Free accounts use fixed defaults; status write operations return `403 { code: "plan_required", entitlement: "customStatuses" }`.
+
+## Subscriptions and entitlements
+
+- Polar is the Merchant of Record via the Better Auth Polar plugin (hosted checkout, customer portal, webhooks).
+- Mahere's own `billing_accounts` table is the source of truth for entitlements; Polar webhooks only update `billing_accounts`.
+- Plans are defined in code (`src/server/entitlements/plans.ts`):
+
+  | Entitlement                                   | Free  | Pro / Lifetime |
+  | --------------------------------------------- | ----- | -------------- |
+  | `maxProjects` (incl. archived)                | 3     | unlimited      |
+  | `customStatuses`                              | false | true           |
+  | `maxWebhooks`                                 | 0     | 20             |
+  | `maxApiKeys`                                  | 1     | 10             |
+  | `apiRatePerMinute` (REST + MCP shared bucket) | 60    | 600            |
+
+- Entitlement checks live in the service layer so REST, MCP, and UI return identical error codes.
+- **Downgrade flow:** cancellation retains Pro until `current_period_end`; failed payments (`past_due`) retain Pro for a 14-day grace period (`grace_until`). Afterward, the account moves to Free with read-only overflow: excess projects (ranked by most recently updated) receive `locked_at` (`403 project_locked` on writes), custom statuses become uneditable, webhooks pause (`paused_reason = plan`), and excess API keys are disabled (keeping the newest). Upgrading clears all locks immediately; no data is ever deleted.
+
+## Webhooks
+
+- Events: `project.*`, `project.statuses_customized`, `status.*`, `item.created`, `item.updated`, `item.status_changed`, `item.deleted`.
+- User-level hooks receive events from all projects; project-level hooks receive only that project's events. Managed strictly through `/api/app`.
+- Outbound requests include `Mahere-Signature: t=...,v1=HMAC-SHA256(secret, t.body)`, `Mahere-Event`, and `Mahere-Delivery`, with exponential backoff retries and delivery logs.
+- SSRF protections: HTTPS only; reject private, loopback, and link-local IPs after DNS resolution; strict timeouts and response size caps.
+
+## Observability (PostHog US cloud)
+
+- **Browser (`posthog-js`):** proxied through `/ingest` (`ui_host: "https://us.posthog.com"`), with exception autocapture and a React error boundary. `posthog.identify(user.id)` sends user ID and plan only (never email); `posthog.reset()` runs on sign-out.
+- **Replay privacy:** `session_recording: { maskAllInputs: true, maskTextSelector: "*" }` masks all text and inputs. Network capture records URLs and timings only (no bodies or headers). Recording is disabled on auth and billing routes.
+- **Server (`posthog-node`):** Hono `app.onError` captures unexpected throws and 5xx errors only (never 4xx domain errors), flushing with `await posthog.flush()` before responding (Netlify Functions v2 does not expose `context.waitUntil`).
+- **Source maps:** uploaded to PostHog during Netlify builds tagged with the commit SHA, then deleted from `dist` before publish.
+- Enabled per site via `VITE_POSTHOG_KEY` and `VITE_POSTHOG_ENABLED` (off for local dev and deploy previews by default).
+
+## Customer support (Featurebase + in-app report form)
+
+- **Featurebase Free:** lazily loaded Messenger widget, help centre (up to 50 articles), 1 public feedback board, 1 roadmap, and public changelog. Because automatic identity verification is paid-only, Featurebase chat is treated as unverified and never trusted for account or billing actions.
+- **"Report a problem" form (`POST /api/app/support/reports`, session only):** accepts category (`bug` | `billing` | `account` | `other`) and a message (up to 5k chars), attaches verified server context (user ID, email, plan, billing status, commit SHA, PostHog session/replay URL), stores the report in `support_reports`, emails the support inbox, and rate-limits per user. **All billing and account issues go through this verified form.**
+
+## Privacy and compliance
+
+- Privacy policy (Launch plan) lists sub-processors: Netlify, Polar, PostHog (US), Featurebase, and the email provider.
+- PostHog uses `persistence: "localStorage+cookie"` with a consent notice and account-level opt-out toggle.
+- Launch CSP covers `/ingest`, PostHog assets, and Featurebase script, frame, and API domains.
+
+## Roadmap
+
+1. **Auth:** Better Auth + email OTP, sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
+2. **Observability:** PostHog dev/prod projects, `/ingest` proxy, browser init + masking + error boundary, `posthog-node` in `onError`, source maps.
+3. **Core:** Projects, statuses (live inheritance, copy-on-write, reassign), items, entitlements enforcement, board UI, Playwright + axe.
+4. **Public API + MCP:** Operation registry, `/api/v1`, API keys, rate limits, OpenAPI, `/mcp`, parity tests.
+5. **Billing:** Polar plugin, checkout/portal, webhook sync, grace period and read-only overflow locking, billing UI.
+6. **Webhooks:** Private management API/UI, `item_events` fan-out, signed delivery, retries, SSRF guards.
+7. **Support + launch hardening:** Featurebase widget, `support_reports` + form, Personal plan, custom domain, CSP/security headers, privacy policy/terms.

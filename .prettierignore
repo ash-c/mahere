@@ -1,0 +1,8 @@
+node_modules
+dist
+coverage
+.netlify
+package-lock.json
+src/web/routeTree.gen.ts
+netlify/database/migrations
+docs/plans
