@@ -11,7 +11,7 @@ Foundation complete; next: Auth (plan not yet written). Last updated: 2026-12-08
 - [x] Step 3: Configured `MAHERE_ENV` and `PUBLIC_APP_URL` on `mahere-dev` and `mahere-prod` ([ash-c/github-infra#15](https://github.com/ash-c/github-infra/pull/15)).
 - [x] Step 4: Scaffold PR merged ([ash-c/mahere#1](https://github.com/ash-c/mahere/pull/1)), then the DB client fix switching `src/server/db/client.ts` away from the broken `drizzle-orm/netlify-db` serverless session ([ash-c/mahere#2](https://github.com/ash-c/mahere/pull/2)).
 - [x] Step 5: Promoted `main` to `release/prod` at `bb0d36b` via `npm run promote` on 2026-12-08. Both sites serve the build (see Verification notes, Step 5).
-- [x] Step 5b: Foundation status PR (this PR).
+- [x] Step 5b: Foundation status PR ([ash-c/mahere#3](https://github.com/ash-c/mahere/pull/3)).
 - [x] Step 6: `ash-c/home-repo` PR adding `mahere` to `AGENTS.md` "Other Repos" ([ash-c/home-repo#4](https://github.com/ash-c/home-repo/pull/4)).
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 
