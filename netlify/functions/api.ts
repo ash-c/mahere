@@ -1,6 +1,7 @@
 import type { Config } from '@netlify/functions';
 import { handle } from 'hono/netlify';
 import { createDb, type AppDb } from '../../src/server/db/client.js';
+import { createConsoleSender } from '../../src/server/email/sender.js';
 import { createApp } from '../../src/server/http/app.js';
 
 let cachedDb: AppDb | undefined;
@@ -12,7 +13,14 @@ const getDb = (): AppDb => {
   return cachedDb;
 };
 
-const app = createApp({ db: getDb });
+const app = createApp({
+  db: getDb,
+  auth: {
+    secret: process.env.BETTER_AUTH_SECRET,
+    allowlist: process.env.MAHERE_SIGNUP_ALLOWLIST,
+    sender: createConsoleSender(),
+  },
+});
 
 export const config: Config = {
   path: '/api/*',

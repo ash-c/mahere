@@ -1,0 +1,236 @@
+import { QueryClient } from '@tanstack/react-query';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App.js';
+
+const createTestQueryClient = () =>
+  new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  });
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+
+const mockSessionPayload = {
+  session: {
+    id: 'sess-1',
+    userId: 'user-1',
+    token: 'tok-1',
+    expiresAt: '2027-01-01T00:00:00.000Z',
+    createdAt: '2026-12-13T00:00:00.000Z',
+    updatedAt: '2026-12-13T00:00:00.000Z',
+  },
+  user: {
+    id: 'user-1',
+    email: 'ash@example.com',
+    name: 'Ash',
+    emailVerified: true,
+    createdAt: '2026-12-13T00:00:00.000Z',
+    updatedAt: '2026-12-13T00:00:00.000Z',
+  },
+};
+
+const getUrl = (input: RequestInfo | URL): string => {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  return input.url;
+};
+
+describe('Auth web flows', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('redirects /app to /sign-in?redirect=/app when unauthenticated', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = getUrl(input);
+        if (url.includes('/api/auth/get-session')) {
+          return Promise.resolve(jsonResponse(null, 200));
+        }
+        return Promise.resolve(jsonResponse({ error: 'unexpected' }, 404));
+      }),
+    );
+
+    const history = createMemoryHistory({ initialEntries: ['/app'] });
+    render(<App history={history} queryClient={createTestQueryClient()} />);
+
+    expect(await screen.findByRole('heading', { name: 'Sign in to Mahere' })).toBeInTheDocument();
+    expect(history.location.pathname).toBe('/sign-in');
+    expect(history.location.search).toBe('?redirect=%2Fapp');
+  });
+
+  it('completes the two-step sign-in flow, shows email and plan on /app, and signs out to /', async () => {
+    let signedIn = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = getUrl(input);
+        if (url.includes('/api/auth/email-otp/send-verification-otp')) {
+          return Promise.resolve(jsonResponse({ success: true }, 200));
+        }
+        if (url.includes('/api/auth/sign-in/email-otp')) {
+          signedIn = true;
+          return Promise.resolve(
+            jsonResponse({ token: 'tok-1', user: mockSessionPayload.user }, 200),
+          );
+        }
+        if (url.includes('/api/auth/get-session')) {
+          return Promise.resolve(jsonResponse(signedIn ? mockSessionPayload : null, 200));
+        }
+        if (url.includes('/api/app/me')) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                user: { id: 'user-1', email: 'ash@example.com', name: 'Ash' },
+                plan: 'free',
+              },
+              200,
+            ),
+          );
+        }
+        if (url.includes('/api/auth/sign-out')) {
+          signedIn = false;
+          return Promise.resolve(jsonResponse({ success: true }, 200));
+        }
+        if (url.includes('/api/health')) {
+          return Promise.resolve(jsonResponse({ status: 'ok', env: 'development', db: 'ok' }, 200));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const user = userEvent.setup();
+    const history = createMemoryHistory({ initialEntries: ['/sign-in?redirect=/app'] });
+    render(<App history={history} queryClient={createTestQueryClient()} />);
+
+    const emailInput = await screen.findByLabelText(/email address/i);
+    await user.type(emailInput, 'ash@example.com');
+    await user.click(screen.getByRole('button', { name: /send sign-in code/i }));
+
+    const codeInput = await screen.findByLabelText(/one-time code/i);
+    expect(codeInput).toHaveAttribute('autocomplete', 'one-time-code');
+    expect(codeInput).toHaveAttribute('inputmode', 'numeric');
+
+    await user.type(codeInput, '123456');
+    await user.click(screen.getByRole('button', { name: /verify and sign in/i }));
+
+    expect(await screen.findByText('Signed in as ash@example.com · free')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /sign out/i }));
+
+    await waitFor(() => {
+      expect(history.location.pathname).toBe('/');
+    });
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/sign-in',
+    );
+  });
+
+  it('displays readable errors for signups_closed, invalid code, TOO_MANY_ATTEMPTS, and 429', async () => {
+    let sendCount = 0;
+    let verifyCount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = getUrl(input);
+        if (url.includes('/api/auth/email-otp/send-verification-otp')) {
+          sendCount += 1;
+          if (sendCount === 1) {
+            return Promise.resolve(
+              jsonResponse({ code: 'TOO_MANY_REQUESTS', message: 'Rate limited' }, 429),
+            );
+          }
+          return Promise.resolve(jsonResponse({ success: true }, 200));
+        }
+        if (url.includes('/api/auth/sign-in/email-otp')) {
+          verifyCount += 1;
+          if (verifyCount === 1) {
+            return Promise.resolve(jsonResponse({ code: 'INVALID_OTP', message: 'Invalid' }, 400));
+          }
+          if (verifyCount === 2) {
+            return Promise.resolve(
+              jsonResponse({ code: 'TOO_MANY_ATTEMPTS', message: 'Too many attempts' }, 403),
+            );
+          }
+          return Promise.resolve(jsonResponse({ code: 'signups_closed', message: 'Closed' }, 403));
+        }
+        return Promise.resolve(jsonResponse(null, 200));
+      }),
+    );
+
+    const user = userEvent.setup();
+    const history = createMemoryHistory({ initialEntries: ['/sign-in'] });
+    render(<App history={history} queryClient={createTestQueryClient()} />);
+
+    const emailInput = await screen.findByLabelText(/email address/i);
+    await user.type(emailInput, 'user@example.com');
+
+    // 429 on send
+    await user.click(screen.getByRole('button', { name: /send sign-in code/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i);
+
+    // Succeed on second send
+    await user.click(screen.getByRole('button', { name: /send sign-in code/i }));
+    const codeInput = await screen.findByLabelText(/one-time code/i);
+
+    // INVALID_OTP
+    await user.type(codeInput, '000000');
+    await user.click(screen.getByRole('button', { name: /verify and sign in/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/invalid or expired/i);
+
+    // TOO_MANY_ATTEMPTS
+    await user.click(screen.getByRole('button', { name: /verify and sign in/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too many invalid attempts/i);
+
+    // signups_closed
+    await user.click(screen.getByRole('button', { name: /verify and sign in/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/sign-ups are currently closed/i);
+
+    // Change email returns to step 1
+    await user.click(screen.getByRole('button', { name: /change email/i }));
+    expect(await screen.findByLabelText(/email address/i)).toBeInTheDocument();
+  });
+
+  it('shows Open app on / when authenticated and error state on /app when /api/app/me fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = getUrl(input);
+        if (url.includes('/api/auth/get-session')) {
+          return Promise.resolve(jsonResponse(mockSessionPayload, 200));
+        }
+        if (url.includes('/api/health')) {
+          return Promise.resolve(jsonResponse({ status: 'ok', env: 'development', db: 'ok' }, 200));
+        }
+        if (url.includes('/api/app/me')) {
+          return Promise.resolve(jsonResponse({ error: { code: 'internal_error' } }, 500));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const history = createMemoryHistory({ initialEntries: ['/'] });
+    render(<App history={history} queryClient={createTestQueryClient()} />);
+
+    const openAppLink = await screen.findByRole('link', { name: 'Open app' });
+    expect(openAppLink).toHaveAttribute('href', '/app');
+
+    const user = userEvent.setup();
+    await user.click(openAppLink);
+
+    expect(await screen.findByText('Unable to load account details.')).toBeInTheDocument();
+  });
+});

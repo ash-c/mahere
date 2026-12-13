@@ -1,7 +1,8 @@
-import { Badge, Box, Heading, HStack, Text, VStack } from '@chakra-ui/react';
+import { Badge, Box, Heading, HStack, Link as ChakraLink, Text, VStack } from '@chakra-ui/react';
 import { useQuery } from '@tanstack/react-query';
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, Link as RouterLink } from '@tanstack/react-router';
 import { fetchHealth } from '../api/health.js';
+import { authClient } from '../auth/client.js';
 
 const HomePage = () => {
   const health = useQuery({
@@ -9,18 +10,35 @@ const HomePage = () => {
     queryFn: fetchHealth,
     retry: false,
   });
+  const session = useQuery({
+    queryKey: ['auth', 'session'],
+    queryFn: async () => {
+      const result = await authClient.getSession();
+      return result.data;
+    },
+    retry: false,
+  });
+  const isSignedIn = Boolean(session.data?.session);
 
   return (
     <Box maxW="2xl" mx="auto" py={16} px={6}>
       <VStack align="start" gap={6}>
-        <VStack align="start" gap={2}>
-          <Heading as="h1" size="3xl">
-            Mahere
-          </Heading>
-          <Text color="fg.muted" fontSize="lg">
-            Task tracker for solo developers.
-          </Text>
-        </VStack>
+        <HStack justify="space-between" w="full" align="start" wrap="wrap" gap={4}>
+          <VStack align="start" gap={2}>
+            <Heading as="h1" size="3xl">
+              Mahere
+            </Heading>
+            <Text color="fg.muted" fontSize="lg">
+              Task tracker for solo developers.
+            </Text>
+          </VStack>
+
+          <ChakraLink asChild colorPalette="teal" fontWeight="medium">
+            <RouterLink to={isSignedIn ? '/app' : '/sign-in'}>
+              {isSignedIn ? 'Open app' : 'Sign in'}
+            </RouterLink>
+          </ChakraLink>
+        </HStack>
 
         <Box borderWidth="1px" borderRadius="md" p={4} w="full">
           <VStack align="start" gap={2}>
