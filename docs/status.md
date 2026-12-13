@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Foundation complete; next: Auth (plan not yet written). Last updated: 2026-12-08.
+Foundation complete; next: Auth (plan not yet written). Last updated: 2026-12-13.
 
 ## Done
 
@@ -17,12 +17,14 @@ Foundation complete; next: Auth (plan not yet written). Last updated: 2026-12-08
 
 ## Next
 
-1. Write and approve the Auth plan (`docs/plans/02-auth.md`). It must pick the OTP email provider.
-2. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless`, because `drizzle-orm/neon-http` has no interactive transactions.
-3. Upgrade to the Netlify Personal plan before opening sign-ups.
+1. Merge the Drizzle rc.6 PR (prerequisite for Better Auth).
+2. Write and approve the Auth plan (`docs/plans/02-auth.md`). It must pick the OTP email provider.
+3. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless`, because `drizzle-orm/neon-http` has no interactive transactions.
+4. Upgrade to the Netlify Personal plan before opening sign-ups.
 
 ## Changes from plan
 
+- **2026-12-13 (`drizzle-orm` / `drizzle-kit` `1.0.0-rc.6`):** Moved `drizzle-orm` and `drizzle-kit` from exact `1.0.0-beta.24` to exact `1.0.0-rc.6` (published `2026-11-20`) so `better-auth@1.7.x` can be installed without a peer-dependency `ERESOLVE` conflict; ran `drizzle-kit up` to upgrade `netlify/database/migrations/20261208070137_thick_nitro/snapshot.json` from format v8 to v10 (`migration.sql` untouched). Recorded in [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) ([ash-c/mahere#4](https://github.com/ash-c/mahere/pull/4)).
 - **2026-12-08 (`src/server/db/client.ts`):** Switched from `drizzle-orm/netlify-db` to `drizzle-orm/neon-http` (when `getDatabase().driver === 'serverless'`) and `drizzle-orm/node-postgres` (when `driver === 'server'`), keeping `@netlify/database`'s `getDatabase()` for connection management. `drizzle-orm@1.0.0-beta.24`'s `netlify-db/session.js` computes `this.clientQuery = httpClient.query ?? httpClient` but invokes `this.httpClient(...)` directly, which throws under `@neondatabase/serverless@^1.1.0` (pulled in by `@netlify/database@2.0.4`) in Netlify Functions serverless mode. Note for the Core plan: `drizzle-orm/neon-http` does not support interactive transactions, so switch the serverless branch to `drizzle-orm/neon-serverless` (using `dbConnection.pool`) or return to `drizzle-orm/netlify-db` once fixed upstream.
 - **2026-12-08 (Observability flush):** Neither `@netlify/functions` v2 `Context` nor `hono/netlify` exposes `context.waitUntil`. As allowed by the plan, the Observability plan will use `await posthog.flush()` before responding.
 
@@ -46,7 +48,7 @@ Foundation complete; next: Auth (plan not yet written). Last updated: 2026-12-08
 - [ ] Custom domain.
 - [ ] Final webhook event catalogue.
 - [ ] MCP OAuth timing and API key lifecycle details.
-- [x] The exact Drizzle beta version: `1.0.0-beta.24` (published `2026-04-30`), recorded in [ADR 0002](adr/0002-netlify-database-drizzle.md).
+- [x] The exact Drizzle pre-release version: `1.0.0-rc.6` (published `2026-11-20`), recorded in [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) (superseding the `1.0.0-beta.24` entry in [ADR 0002](adr/0002-netlify-database-drizzle.md)).
 - [ ] The final grace-period length.
 - [ ] Support inbox address.
 - [ ] Whether EU visitors default to opted-out of PostHog.
@@ -54,8 +56,7 @@ Foundation complete; next: Auth (plan not yet written). Last updated: 2026-12-08
 ## Blockers / risks
 
 - Netlify Free plan shares a 300-credit hard cap with `ashcrockett.netlify.app`; monitor credit usage after the first deploys and upgrade to Personal before opening sign-ups.
-- `drizzle-orm` and `drizzle-kit` are pinned to `1.0.0-beta.24` (the `1.0.0-rc.*` builds dropped `drizzle-orm/netlify-db`); keep pinned until a stable release restores or supersedes the adapter.
+- `drizzle-orm` and `drizzle-kit` are pinned to RC `1.0.0-rc.6` ([ADR 0011](adr/0011-drizzle-1-0-rc-pin.md)); the RCs still ship `drizzle-orm/netlify-db`, but mahere does not use it; revisit at the 1.0 stable release.
 - PostHog (US) and Featurebase accounts will be needed before the Observability and Launch phases.
 - Node: local Node `v24.13.1` is below `jsdom@31`'s engine requirement (`^24.15.0`). Added `.nvmrc` (`24.15`) and set `package.json` `engines.node` to `>=24.15 <25`; run `nvm install && nvm use` locally.
 - `npm audit` (2026-12-08): 9 vulnerabilities (8 moderate, 1 high), all in dev dependencies; `npm audit --omit=dev` reports 0. High: `tar@7.5.24` (symlink escape, PAX header and DoS advisories). Moderate: `glob@13.0.7`, `minimatch`, `readdir-glob`, `archiver`, `@netlify/zip-it-and-ship-it`, `@netlify/functions-dev`, `@netlify/dev` and `@netlify/vite-plugin` (direct dev dependency). All come in through `@netlify/vite-plugin@3.1.0`. `tar` and `glob` have non-breaking fixes; npm's only fix for the `minimatch` chain is a `@netlify/vite-plugin` downgrade to `2.7.0` (semver-major). Not fixed here; follow-up deps PR using `node ../home-repo/scripts/npm-deps.mjs security`.
-- `drizzle-orm` / `drizzle-kit` `1.0.0-beta.24` now show as deprecated on npm ("The 1.0.0-beta line is superseded by the 1.0 release candidate"). Keep the pin: the RC dropped `drizzle-orm/netlify-db`. Revisit when Netlify's Drizzle guidance updates.

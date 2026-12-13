@@ -45,7 +45,7 @@ Use Node 24 and npm with the committed `package-lock.json`.
 
 ## Database and migrations
 
-- `drizzle-orm` and `drizzle-kit` are pinned to exact `@beta` version `1.0.0-beta.24` (published `2026-04-30`), which includes `drizzle-orm/netlify-db`. Do not float or auto-upgrade them across beta/rc releases without verifying `drizzle-orm/netlify-db` support.
+- `drizzle-orm` and `drizzle-kit` are pinned to exact `1.0.0-rc.6` (published 2026-11-20; see ADR 0011). Don't float or auto-upgrade them across RC or stable releases without running `npm run check`, confirming `npm run db:generate` produces no diff, and checking the deploy preview's `/api/health`.
 - Never run `drizzle-kit push` or `drizzle-kit migrate` against a hosted database. Generate migrations into `netlify/database/migrations/` and commit them so Netlify applies them on deploy.
 - Migrations are immutable once applied; breaking schema changes use expand -> migrate -> contract.
 
@@ -64,7 +64,7 @@ Run the shared script from the sibling Home Repo:
 node ../home-repo/scripts/npm-deps.mjs <report|security|update>
 ```
 
-Exclude `drizzle-orm` and `drizzle-kit` from automatic updates until a stable release includes `drizzle-orm/netlify-db`, and run `npm run check` after any update.
+Exclude `drizzle-orm` and `drizzle-kit` from automatic updates (pinned per ADR 0011), and run `npm run check` after any update.
 
 ## Status and plans
 
