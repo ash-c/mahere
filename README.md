@@ -13,6 +13,18 @@ npm run dev
 
 `npm run dev` runs Vite with `@netlify/vite-plugin` for local Netlify Functions and database emulation.
 
+### Auth in local development
+
+Set `BETTER_AUTH_SECRET` before using `/api/auth/*` or `/api/app/*` locally (`/api/health` works without it):
+
+```sh
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" >> .env
+```
+
+`@netlify/vite-plugin` injects environment variables into the emulated function from your shell environment (highest precedence), `.env` (gitignored), and—when linked—the Netlify site's configured environment variables. `MAHERE_ENV` defaults to `development` locally, so sign-ups are open by default.
+
+Until a real email provider is configured, Mahere uses a log-only console email sender (`[mahere:email] to=...`). Read OTP sign-in codes from the `npm run dev` terminal locally, or from the Netlify Functions log when deployed.
+
 ### Quality checks
 
 ```sh

@@ -53,6 +53,15 @@ netlify/database/migrations/   Drizzle-generated SQL, auto-applied on deploy
 
 Only the directories used by the foundation scaffold exist initially; later plans add the remaining directories when they implement them.
 
+## Auth (Better Auth + email OTP)
+
+- **OTP flow:** Passwordless sign-in via Better Auth's `emailOTP` plugin (`otpLength: 6`, `expiresIn: 300`, `allowedAttempts: 3`, `storeOTP: 'hashed'`, `type: 'sign-in'` only), mounted at `/api/auth/*` with `cookiePrefix: 'mahere'` and `baseURL.allowedHosts` (`mahere-dev.netlify.app`, `mahere-prod.netlify.app`, `*--mahere-dev.netlify.app`, `localhost:*`, `localhost`) with no fallback.
+- **Sign-up gate and allowlist:** `src/server/services/signups.ts` checks `app_meta` key `signups` (`{ "mode": "open" | "closed" }`), defaulting to `open` when `env !== 'production'` and `closed` in production. Emails in `MAHERE_SIGNUP_ALLOWLIST` (comma-separated, case-insensitive, configured only in the Netlify UI) are always allowed. `sendVerificationOTP` silently skips delivery for disallowed unknown emails so closed production never logs codes for strangers; `databaseHooks.user.create.before` enforces the gate and returns `403 { code: 'signups_closed' }`.
+- **Account seeding:** `databaseHooks.user.create.after` and `GET /api/app/me` (self-heal) call idempotent `ensureAccountDefaults` to seed the 5 default account template statuses (`project_id = null`) and a Free `billing_accounts` row.
+- **Rate limits:** Stored in PostgreSQL (`rate_limit` table, `storage: 'database'`) keyed by `x-nf-client-connection-ip`: `/email-otp/send-verification-otp` allows 3 requests per 60s and `/sign-in/email-otp` allows 5 requests per 60s.
+- **Private `/api/app/*` middleware:** Every `/api/app/*` route runs `requireSameOrigin` (rejects non-safe methods without a matching same-origin or allowed-host `Origin` header with `403 csrf_failed`) and `requireSession` (verifies the session cookie via `auth.api.getSession`, returning `401 unauthenticated` otherwise).
+- **Email sender:** Uses the `EmailSender` interface in `src/server/email/sender.ts` with a log-only console sender (`[mahere:email] ...`) until a real transactional provider and verified sending domain are chosen.
+
 ## Statuses: account template with live inheritance
 
 - `statuses` rows belong to a user and either have `project_id = null` (the account template) or a specific `project_id` (a project override).
@@ -108,7 +117,7 @@ Only the directories used by the foundation scaffold exist initially; later plan
 
 ## Roadmap
 
-1. **Auth:** Better Auth + email OTP, sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
+1. **Auth (in progress):** Better Auth + email OTP, sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
 2. **Observability:** PostHog dev/prod projects, `/ingest` proxy, browser init + masking + error boundary, `posthog-node` in `onError`, source maps.
 3. **Core:** Projects, statuses (live inheritance, copy-on-write, reassign), items, entitlements enforcement, board UI, Playwright + axe.
 4. **Public API + MCP:** Operation registry, `/api/v1`, API keys, rate limits, OpenAPI, `/mcp`, parity tests.

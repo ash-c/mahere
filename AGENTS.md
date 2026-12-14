@@ -36,6 +36,13 @@ Use Node 24 and npm with the committed `package-lock.json`.
 - Every registered public operation is mounted under `/api/v1`, exposed as an MCP tool on `/mcp`, and included in the generated OpenAPI spec.
 - Everything else (account, account status template, API keys, webhooks, billing, support, settings) goes in the private session-only API under `/api/app`. Private routes are plain Hono routes and are never registered in the public operation registry.
 
+## Auth rules
+
+- The sign-up gate lives only in `src/server/services/signups.ts`.
+- Every `/api/app` route uses `requireSession` and `requireSameOrigin`.
+- A real email sender must never log codes.
+- `MAHERE_SIGNUP_ALLOWLIST` lives only in the Netlify UI (never in git or `ash-c/github-infra`).
+
 ## Observability rules
 
 - Never send task content, user emails, or secrets to PostHog.
