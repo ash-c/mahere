@@ -98,11 +98,12 @@ Only the directories used by the foundation scaffold exist initially; later plan
 
 ## Observability (PostHog US cloud)
 
-- **Browser (`posthog-js`):** proxied through `/ingest` (`ui_host: "https://us.posthog.com"`), with exception autocapture and a React error boundary. `posthog.identify(user.id)` sends user ID and plan only (never email); `posthog.reset()` runs on sign-out.
-- **Replay privacy:** `session_recording: { maskAllInputs: true, maskTextSelector: "*" }` masks all text and inputs. Network capture records URLs and timings only (no bodies or headers). Recording is disabled on auth and billing routes.
-- **Server (`posthog-node`):** Hono `app.onError` captures unexpected throws and 5xx errors only (never 4xx domain errors), flushing with `await posthog.flush()` before responding (Netlify Functions v2 does not expose `context.waitUntil`).
-- **Source maps:** uploaded to PostHog during Netlify builds tagged with the commit SHA, then deleted from `dist` before publish.
-- Enabled per site via `VITE_POSTHOG_KEY` and `VITE_POSTHOG_ENABLED` (off for local dev and deploy previews by default).
+- **Proxy (`netlify.toml`):** `/ingest/static/*` proxies to `https://us-assets.i.posthog.com/static/:splat` and `/ingest/*` proxies to `https://us.i.posthog.com/:splat` (both listed before the SPA fallback).
+- **Browser (`src/web/observability/posthog.ts`, `posthog-js`):** initialised in `src/web/main.tsx` only when `VITE_POSTHOG_ENABLED === 'true'` and `VITE_POSTHOG_KEY` is set. Uses `api_host: '/ingest'`, `ui_host: 'https://us.posthog.com'`, `persistence: 'localStorage+cookie'`, `capture_pageview: 'history_change'`, `capture_exceptions: true`, and `person_profiles: 'identified_only'`. `ErrorBoundary` (`src/web/observability/ErrorBoundary.tsx`) wraps `RouterProvider` and captures render errors. `identifyUser(user.id, plan)` runs on `/app` after `useMe` succeeds (never sending email); `resetPosthog()` runs on sign-out.
+- **Replay privacy and opt-out:** `session_recording` sets `maskAllInputs: true`, `maskTextSelector: '*'`, `recordHeaders: false`, and `recordBody: false`. `App.tsx` subscribes to TanStack Router's `onResolved` event and stops session recording on routes in `RECORDING_PAUSED_ROUTES` (`/sign-in`; Billing will add its routes later) and resumes it elsewhere. `/app` includes a per-browser Privacy switch wired to `posthog.opt_out_capturing()` / `opt_in_capturing()` / `has_opted_out_capturing()`.
+- **Server (`src/server/observability/posthog.ts`, `posthog-node`):** `createPosthogReporter` wraps `PostHog` (`host: 'https://us.i.posthog.com'`, `flushAt: 1`, `flushInterval: 0`) and returns a no-op reporter when disabled or missing a key. Hono `app.onError` reports non-`DomainError` unexpected throws and 5xx errors only (never `DomainError` or `/api/health` 503 responses) with `distinctId: c.get('user')?.id ?? 'anonymous'` and `route`, `method`, `env`, and `x-nf-request-id` (when present), awaiting `reporter.flush()` before responding because Netlify Functions v2 does not expose `context.waitUntil`.
+- **Source maps (`vite.config.ts`):** `@posthog/rollup-plugin` is enabled only when both `POSTHOG_API_KEY` and `POSTHOG_PROJECT_ID` are set, uploading hidden source maps tagged with `releaseName: 'mahere'` and `releaseVersion: process.env.COMMIT_REF`, and deleting `.map` files from `dist` after upload. Local, CI, and deploy-preview builds omit the plugin and emit no `.map` files.
+- **Enablement:** `VITE_POSTHOG_ENABLED=true` is configured only in the `production` deploy context on `mahere-dev` and `mahere-prod` (off for local dev and deploy previews unless explicitly set in `.env`).
 
 ## Customer support (Featurebase + in-app report form)
 
@@ -117,8 +118,8 @@ Only the directories used by the foundation scaffold exist initially; later plan
 
 ## Roadmap
 
-1. **Auth (in progress):** Better Auth + email OTP, sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
-2. **Observability:** PostHog dev/prod projects, `/ingest` proxy, browser init + masking + error boundary, `posthog-node` in `onError`, source maps.
+1. **Auth (done):** Better Auth + email OTP, sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
+2. **Observability (in progress):** PostHog dev/prod projects, `/ingest` proxy, browser init + masking + error boundary + opt-out toggle, `posthog-node` in `onError`, source maps.
 3. **Core:** Projects, statuses (live inheritance, copy-on-write, reassign), items, entitlements enforcement, board UI, Playwright + axe.
 4. **Public API + MCP:** Operation registry, `/api/v1`, API keys, rate limits, OpenAPI, `/mcp`, parity tests.
 5. **Billing:** Polar plugin, checkout/portal, webhook sync, grace period and read-only overflow locking, billing UI.

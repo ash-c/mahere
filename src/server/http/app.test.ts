@@ -1,9 +1,11 @@
 import { resolve } from 'node:path';
 import { NetlifyDB } from '@netlify/database-dev';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Auth } from '../auth/auth.js';
 import { createDb, type AppDb } from '../db/client.js';
 import type { EmailMessage, EmailSender } from '../email/sender.js';
 import { DomainError } from '../errors.js';
+import type { ExceptionReporter } from '../observability/posthog.js';
 import { createApp } from './app.js';
 
 const migrationsDir = resolve(process.cwd(), 'netlify/database/migrations');
@@ -268,5 +270,109 @@ describe('HTTP API', () => {
     expect(await res.json()).toEqual({
       error: { code: 'internal_error', message: 'Internal server error' },
     });
+  });
+
+  it('reports unexpected errors to the observability reporter, awaits flush before returning 500, and skips DomainError and /health 503', async () => {
+    let flushResolved = false;
+    const captureException = vi.fn();
+    const flush = vi.fn(async () => {
+      await Promise.resolve();
+      flushResolved = true;
+    });
+    const reporter: ExceptionReporter = { captureException, flush };
+
+    const failingDb = {
+      select: () => {
+        throw new Error('db down');
+      },
+    } as unknown as AppDb;
+
+    const app = createApp({
+      db: failingDb,
+      env: 'development',
+      observability: () => reporter,
+    });
+    app.get('/domain-err', () => {
+      throw new DomainError('signups_closed', 'Sign-ups are currently closed.', 403);
+    });
+    app.get('/boom', () => {
+      throw new Error('unexpected boom');
+    });
+
+    const healthRes = await app.request('/api/health');
+    expect(healthRes.status).toBe(503);
+    expect(captureException).not.toHaveBeenCalled();
+
+    const domainRes = await app.request('/api/domain-err');
+    expect(domainRes.status).toBe(403);
+    expect(captureException).not.toHaveBeenCalled();
+
+    const boomRes = await app.request('/api/boom', {
+      headers: { 'x-nf-request-id': 'nf-req-123' },
+    });
+    expect(boomRes.status).toBe(500);
+    expect(flushResolved).toBe(true);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'unexpected boom' }),
+      {
+        distinctId: 'anonymous',
+        properties: {
+          route: '/api/boom',
+          method: 'GET',
+          requestId: 'nf-req-123',
+          env: 'development',
+        },
+      },
+    );
+    expect(flush).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the authenticated user id as distinctId when an /api/app route throws after requireSession', async () => {
+    const captureException = vi.fn();
+    const flush = vi.fn().mockResolvedValue(undefined);
+    const reporter: ExceptionReporter = { captureException, flush };
+
+    const failingDb = {
+      insert: () => {
+        throw new Error('db failure after auth');
+      },
+      select: () => {
+        throw new Error('db failure after auth');
+      },
+    } as unknown as AppDb;
+
+    const fakeAuth = {
+      api: {
+        getSession: vi.fn().mockResolvedValue({
+          user: { id: 'user-42', email: 'ash@example.com', name: 'Ash' },
+          session: { id: 'sess-42', userId: 'user-42', expiresAt: new Date(Date.now() + 60_000) },
+        }),
+      },
+      handler: vi.fn(),
+    } as unknown as Auth;
+
+    const app = createApp({
+      db: failingDb,
+      env: 'development',
+      auth: () => fakeAuth,
+      observability: () => reporter,
+    });
+
+    const res = await app.request('http://localhost/api/app/me');
+    expect(res.status).toBe(500);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'db failure after auth' }),
+      {
+        distinctId: 'user-42',
+        properties: {
+          route: '/api/app/me',
+          method: 'GET',
+          env: 'development',
+        },
+      },
+    );
+    expect(flush).toHaveBeenCalledTimes(1);
   });
 });
