@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env vars, and verification on `mahere-dev`). Last updated: 2026-12-14.
+Observability (merged to `main` and live on `mahere-dev`; pending promotion to `mahere-prod` and a second PostHog project for prod). Last updated: 2026-12-14.
 
 ## Done
 
@@ -17,15 +17,19 @@ Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env 
 - [x] Auth implementation PR merged ([ash-c/mahere#5](https://github.com/ash-c/mahere/pull/5)): Better Auth `1.7.29` + `emailOTP`, database rate limiting, log-only `EmailSender`, env-aware sign-up gate + `MAHERE_SIGNUP_ALLOWLIST`, idempotent status template & Free `billing_accounts` seeding, `/api/app/me` with `requireSession` + `requireSameOrigin`, sign-in and `/app` UI, and generated migration.
 - [x] Auth secrets configured in the Netlify UI (2026-12-14): `BETTER_AUTH_SECRET` on `mahere-dev` and `mahere-prod` and `MAHERE_SIGNUP_ALLOWLIST` on `mahere-prod`.
 - [x] Auth rollout verified on deploy preview and `mahere-dev` (2026-12-14), including end-to-end OTP login by Ash using a code from Netlify function logs.
+- [x] Observability implementation PR merged ([ash-c/mahere#8](https://github.com/ash-c/mahere/pull/8)): `/ingest` Netlify proxy, `posthog-js@1.457.12` browser client with full replay masking, `/sign-in` replay exclusion, `ErrorBoundary`, per-browser Privacy opt-out switch on `/app`, `posthog-node@6.7.0` in Hono `onError` (5xx/unexpected only, awaited flush), and `@posthog/rollup-plugin@1.8.0` source-map upload.
+- [x] PostHog US project created for `mahere-dev` (project ID `816162`); non-secret env vars configured via Terraform ([ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16)) and `POSTHOG_API_KEY` personal API key (`error_tracking:write`) configured in the Netlify UI on `mahere-dev` (2026-12-14).
+- [x] Observability rollout verified on deploy preview and `mahere-dev` (2026-12-14): `/ingest/e/` proxies to PostHog and live Web Analytics (active users and pages) verified in PostHog by Ash.
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
+- **2026-12-14:** Netlify credit usage after Auth and Observability deploys: 37 / 300 credits remaining (263 used, shared with `ashcrockett.netlify.app`).
 
 ## Next
 
-1. Complete PostHog manual setup for `mahere-dev` (create personal API key with `error_tracking:write`, merge [ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16), set `POSTHOG_API_KEY` in the Netlify UI on `mahere-dev`). Add a second PostHog project for `mahere-prod` once on a plan that supports multiple projects (or a separate org).
-2. Promote `main` to `release/prod` (`npm run promote`) and verify Auth (closed sign-ups + allowlisted sign-in) and Observability on `mahere-prod`.
-3. Pick a transactional email provider and verified sending domain before opening production sign-ups.
-4. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
-5. Upgrade to the Netlify Personal plan before opening sign-ups.
+1. Upgrade to the Netlify Personal plan (only 37 / 300 Free credits remaining) before further deploys or opening sign-ups.
+2. Promote `main` to `release/prod` (`npm run promote`) and verify Auth (closed sign-ups + allowlisted sign-in) on `mahere-prod`.
+3. Add a second PostHog project for `mahere-prod` once on a plan that supports multiple projects (or a separate org), then add its env vars in `ash-c/github-infra` and `POSTHOG_API_KEY` in the Netlify UI.
+4. Pick a transactional email provider and verified sending domain before opening production sign-ups.
+5. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
 
 ## Changes from plan
 
@@ -50,7 +54,13 @@ Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env 
 - **Item 3 (`posthog-node@6.7.0`, published `2026-12-05T12:25:44.375Z`, >= 7 days old):** Verified 6.x options-object form `captureException(err, { distinctId, properties })` (the 5.x positional form logs a deprecation error) and `await client.flush()` as the documented serverless drain method for a reused client.
 - **Item 4 (`c.get('user')` in `app.onError`):** Verified in `src/server/http/app.test.ts` — when an `/api/app/*` route throws after `requireSession`, `c.get('user')?.id` is populated in `app.onError` and passed as `distinctId`.
 - **Item 6 (TanStack Router subscription):** Verified `router.subscribe('onResolved', (event) => ...)` exposes `event.toLocation.pathname`; `App.tsx` syncs the initial route and subscribes to `onResolved`.
-- **Items 5 and 7 (pending deploy/UI verification):** `x-nf-request-id` presence on Netlify Functions requests (omitted from properties when absent) and Netlify UI `POSTHOG_API_KEY` context scoping remain to be confirmed during manual setup and rollout.
+- **Item 5 (`x-nf-request-id`):** Verified on both deploy preview and `mahere-dev` responses (`x-nf-request-id` header present on Netlify Functions requests).
+- **Item 7 (Netlify UI `POSTHOG_API_KEY`):** Configured on `mahere-dev` using a PostHog Personal API key (`phx_...`) with `error_tracking:write`.
+
+## Verification notes (Observability rollout)
+
+- **Deploy preview (`deploy-preview-8--mahere-dev.netlify.app`, 2026-12-14):** `POST /ingest/e/` returned `HTTP/2 400` from PostHog (`x-envoy-upstream-service-time: 0`, body `failed to hydrate events from request: non-engage request missing event name attribute`), confirming `/ingest/*` proxies to PostHog ahead of the SPA fallback; `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` with `x-nf-request-id`.
+- **`mahere-dev` (`mahere-dev.netlify.app`, 2026-12-14):** After merging [ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16) and [ash-c/mahere#8](https://github.com/ash-c/mahere/pull/8) and setting `POSTHOG_API_KEY` in the Netlify UI, `POST /ingest/e/` proxies to PostHog and Ash verified live Web Analytics (active users and pages) in PostHog.
 
 ## Verification notes (Auth implementation)
 
@@ -95,8 +105,8 @@ Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env 
 
 - OTP codes appear in Netlify function logs on every site until a real email sender exists. Only Ash's Netlify account can read them, and a closed prod doesn't log codes for non-allowlisted emails. A real sender and verified domain must exist before prod sign-ups open.
 - `statuses.project_id` has no foreign key until Core adds `projects`.
-- Netlify Free plan shares a 300-credit hard cap with `ashcrockett.netlify.app`; monitor credit usage after the first deploys and upgrade to Personal before opening sign-ups.
+- Netlify Free plan shares a 300-credit hard cap with `ashcrockett.netlify.app`; only 37 / 300 credits remain as of 2026-12-14 — upgrade to Personal before further deploys or opening sign-ups.
 - `drizzle-orm` and `drizzle-kit` are pinned to RC `1.0.0-rc.6` ([ADR 0011](adr/0011-drizzle-1-0-rc-pin.md)); the RCs still ship `drizzle-orm/netlify-db`, but mahere does not use it; revisit at the 1.0 stable release.
-- PostHog free plan supports only 1 project, so only `mahere-dev` has PostHog enabled initially (`mahere-prod` stays off until a second project is added). Remaining manual steps for `mahere-dev`: create a personal API key with `error_tracking:write`, merge [ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16), and set `POSTHOG_API_KEY` in the Netlify UI. Featurebase account will be needed before Launch.
+- PostHog free plan supports only 1 project, so only `mahere-dev` has PostHog enabled (`mahere-prod` stays off until a second project is added). Featurebase account will be needed before Launch.
 - Node: local Node `v24.13.1` is below `jsdom@31`'s engine requirement (`^24.15.0`). Added `.nvmrc` (`24.15`) and set `package.json` `engines.node` to `>=24.15 <25`; run `nvm install && nvm use` locally.
 - `npm audit` (2026-12-08): 9 vulnerabilities (8 moderate, 1 high), all in dev dependencies; `npm audit --omit=dev` reports 0. High: `tar@7.5.24` (symlink escape, PAX header and DoS advisories). Moderate: `glob@13.0.7`, `minimatch`, `readdir-glob`, `archiver`, `@netlify/zip-it-and-ship-it`, `@netlify/functions-dev`, `@netlify/dev` and `@netlify/vite-plugin` (direct dev dependency). All come in through `@netlify/vite-plugin@3.1.0`. `tar` and `glob` have non-breaking fixes; npm's only fix for the `minimatch` chain is a `@netlify/vite-plugin` downgrade to `2.7.0` (semver-major). Not fixed here; follow-up deps PR using `node ../home-repo/scripts/npm-deps.mjs security`.
