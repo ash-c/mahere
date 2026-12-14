@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Auth (implementation PR ready; pending Netlify secrets, deploy preview check, and promotion). Last updated: 2026-12-13.
+Auth (merged to `main` and verified on `mahere-dev`; pending promotion to `mahere-prod`). Last updated: 2026-12-14.
 
 ## Done
 
@@ -14,17 +14,17 @@ Auth (implementation PR ready; pending Netlify secrets, deploy preview check, an
 - [x] Step 5b: Foundation status PR ([ash-c/mahere#3](https://github.com/ash-c/mahere/pull/3)).
 - [x] Step 6: Merged `ash-c/home-repo` PR adding `mahere` to `AGENTS.md` "Other Repos" ([ash-c/home-repo#4](https://github.com/ash-c/home-repo/pull/4)).
 - [x] Step 7: Pinned `drizzle-orm` and `drizzle-kit` to exact `1.0.0-rc.6` and added [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) ([ash-c/mahere#4](https://github.com/ash-c/mahere/pull/4)).
-- [x] Auth implementation (`auth` branch): Better Auth `1.7.29` + `emailOTP`, database rate limiting, log-only `EmailSender`, env-aware sign-up gate + `MAHERE_SIGNUP_ALLOWLIST`, idempotent status template & Free `billing_accounts` seeding, `/api/app/me` with `requireSession` + `requireSameOrigin`, sign-in and `/app` UI, and generated migration.
+- [x] Auth implementation PR merged ([ash-c/mahere#5](https://github.com/ash-c/mahere/pull/5)): Better Auth `1.7.29` + `emailOTP`, database rate limiting, log-only `EmailSender`, env-aware sign-up gate + `MAHERE_SIGNUP_ALLOWLIST`, idempotent status template & Free `billing_accounts` seeding, `/api/app/me` with `requireSession` + `requireSameOrigin`, sign-in and `/app` UI, and generated migration.
+- [x] Auth secrets configured in the Netlify UI (2026-12-14): `BETTER_AUTH_SECRET` on `mahere-dev` and `mahere-prod` and `MAHERE_SIGNUP_ALLOWLIST` on `mahere-prod`.
+- [x] Auth rollout verified on deploy preview and `mahere-dev` (2026-12-14), including end-to-end OTP login by Ash using a code from Netlify function logs.
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 
 ## Next
 
-1. Ash sets `BETTER_AUTH_SECRET` on `mahere-dev` and `mahere-prod` and `MAHERE_SIGNUP_ALLOWLIST` on `mahere-prod` in the Netlify UI.
-2. Verify Auth rollout step 1 on the `auth` PR deploy preview, merge to `main`, verify on `mahere-dev`, then promote to `mahere-prod` and verify closed sign-ups + allowlisted sign-in.
-3. Follow-up status PR recording Auth rollout verification notes and Netlify credit usage.
-4. Pick a transactional email provider and verified sending domain before opening production sign-ups.
-5. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
-6. Upgrade to the Netlify Personal plan before opening sign-ups.
+1. Promote `main` to `release/prod` (`npm run promote`) and verify closed sign-ups + allowlisted sign-in on `mahere-prod`.
+2. Pick a transactional email provider and verified sending domain before opening production sign-ups.
+3. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
+4. Upgrade to the Netlify Personal plan before opening sign-ups.
 
 ## Changes from plan
 
@@ -41,9 +41,14 @@ Auth (implementation PR ready; pending Netlify secrets, deploy preview check, an
 - **Item 1 (Drizzle `1.0.0-rc.6` + `AppDb` type-check):** Verified — `drizzleAdapter(db, { provider: 'pg', schema })` with hand-written snake_case Drizzle schema type-checks cleanly under `tsc --noEmit -p tsconfig.server.json`.
 - **Item 2 (`npm install --save-exact better-auth@1.7.29`):** Verified — published `2026-11-28T16:30:57.817Z` (>= 7 days old; `1.7.30` was published `2026-12-07` and skipped). Installed cleanly with no `ERESOLVE` and no `--legacy-peer-deps`.
 - **Item 3 (`x-nf-client-connection-ip`):** Configured in `advanced.ipAddress.ipAddressHeaders`. Netlify Functions v2 sets this header from the edge client IP and overwrites client-supplied values; database rate limiting verified end-to-end in `src/server/auth/auth.test.ts` (4th OTP send returns `429`).
-- **Item 4 (`baseURL.allowedHosts` & `Host` header):** Configured `allowedHosts: ['mahere-dev.netlify.app', 'mahere-prod.netlify.app', '*--mahere-dev.netlify.app', 'localhost:*', 'localhost']` with no fallback and `protocol: env === 'production' ? 'https' : 'auto'` (`trustedProxyHeaders` left `false` so `x-forwarded-proto` is ignored). Unlisted hosts are rejected; verify deploy preview `Host` resolution in Rollout step 1.
+- **Item 4 (`baseURL.allowedHosts` & `Host` header):** Configured `allowedHosts: ['mahere-dev.netlify.app', 'mahere-prod.netlify.app', '*--mahere-dev.netlify.app', 'localhost:*', 'localhost']` with no fallback and `protocol: env === 'production' ? 'https' : 'auto'` (`trustedProxyHeaders` left `false` so `x-forwarded-proto` is ignored). Verified on `deploy-preview-5--mahere-dev.netlify.app` and `mahere-dev.netlify.app`.
 - **Item 5 (`APIError('FORBIDDEN', { code: 'signups_closed' })` in `user.create.before`):** Verified in `src/server/auth/auth.test.ts` — surfaces `403` with `{ code: 'signups_closed', message: ... }` to the client and creates no user row.
 - **Item 6 (Local `npm run dev` env loading):** Verified in `@netlify/dev` (`injectEnvVariables`) — emulated functions inherit shell `process.env` (highest precedence), `.env` (now gitignored), and linked Netlify site env vars. `MAHERE_ENV` defaults to `development` when unset.
+
+## Verification notes (Auth rollout)
+
+- **Deploy preview (`deploy-preview-5--mahere-dev.netlify.app`, 2026-12-14):** `/api/health` returned `200 {"status":"ok","env":"development","db":"ok"}`; unauthenticated `/api/app/me` returned `401 unauthenticated`; `/api/auth/get-session` returned `200 null` (confirming `*--mahere-dev.netlify.app` host resolution); `POST /api/auth/email-otp/send-verification-otp` returned `429` after 3 requests within 60s (confirming database rate limiting and `x-nf-client-connection-ip`).
+- **`mahere-dev` (`mahere-dev.netlify.app`, 2026-12-14):** After merging [ash-c/mahere#5](https://github.com/ash-c/mahere/pull/5) and setting `BETTER_AUTH_SECRET` / `MAHERE_SIGNUP_ALLOWLIST` in the Netlify UI, `/api/health` returned `200 {"status":"ok","env":"development","db":"ok"}`, unauthenticated `/api/app/me` returned `401 unauthenticated`, and Ash verified end-to-end OTP sign-in using a code from the Netlify function logs.
 
 ## Verification notes (Foundation Step 4)
 
