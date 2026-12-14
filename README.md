@@ -25,6 +25,17 @@ echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" >> .env
 
 Until a real email provider is configured, Mahere uses a log-only console email sender (`[mahere:email] to=...`). Read OTP sign-in codes from the `npm run dev` terminal locally, or from the Netlify Functions log when deployed.
 
+### Observability in local development
+
+PostHog is off by default in local development and deploy previews. To opt in locally, add your dev project token and enable flag to `.env`:
+
+```sh
+VITE_POSTHOG_ENABLED=true
+VITE_POSTHOG_KEY=<your-dev-project-token>
+```
+
+Source-map upload via `@posthog/rollup-plugin` runs only during Netlify production builds when both `POSTHOG_API_KEY` and `POSTHOG_PROJECT_ID` are set; local, CI, and preview builds emit no `.map` files.
+
 ### Quality checks
 
 ```sh

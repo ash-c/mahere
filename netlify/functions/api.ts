@@ -20,6 +20,10 @@ const app = createApp({
     allowlist: process.env.MAHERE_SIGNUP_ALLOWLIST,
     sender: createConsoleSender(),
   },
+  observability: {
+    key: process.env.VITE_POSTHOG_KEY,
+    enabled: process.env.VITE_POSTHOG_ENABLED,
+  },
 });
 
 export const config: Config = {

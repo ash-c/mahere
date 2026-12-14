@@ -2,8 +2,23 @@ import { QueryClient } from '@tanstack/react-query';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { posthog } from 'posthog-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App.js';
+
+vi.mock('posthog-js', () => ({
+  posthog: {
+    init: vi.fn(),
+    identify: vi.fn(),
+    reset: vi.fn(),
+    captureException: vi.fn(),
+    opt_out_capturing: vi.fn(),
+    opt_in_capturing: vi.fn(),
+    has_opted_out_capturing: vi.fn(() => false),
+    stopSessionRecording: vi.fn(),
+    startSessionRecording: vi.fn(),
+  },
+}));
 
 const createTestQueryClient = () =>
   new QueryClient({
@@ -127,11 +142,30 @@ describe('Auth web flows', () => {
 
     expect(await screen.findByText('Signed in as ash@example.com · free')).toBeInTheDocument();
 
+    expect(posthog.stopSessionRecording).toHaveBeenCalled();
+    expect(posthog.startSessionRecording).toHaveBeenCalled();
+    expect(posthog.identify).toHaveBeenCalledWith('user-1', { plan: 'free' });
+    expect(JSON.stringify(vi.mocked(posthog.identify).mock.calls)).not.toContain('ash@example.com');
+
+    const analyticsSwitch = screen.getByRole('checkbox', {
+      name: /share anonymous error reports and usage analytics/i,
+    });
+    expect(analyticsSwitch).toBeChecked();
+
+    await user.click(analyticsSwitch);
+    expect(analyticsSwitch).not.toBeChecked();
+    expect(posthog.opt_out_capturing).toHaveBeenCalledTimes(1);
+
+    await user.click(analyticsSwitch);
+    expect(analyticsSwitch).toBeChecked();
+    expect(posthog.opt_in_capturing).toHaveBeenCalledTimes(1);
+
     await user.click(screen.getByRole('button', { name: /sign out/i }));
 
     await waitFor(() => {
       expect(history.location.pathname).toBe('/');
     });
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('link', { name: 'Sign in' })).toHaveAttribute(
       'href',
       '/sign-in',

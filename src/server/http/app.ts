@@ -5,7 +5,9 @@ import type { AppDb } from '../db/client.js';
 import { appMeta } from '../db/schema.js';
 import { createConsoleSender, type EmailSender } from '../email/sender.js';
 import { DomainError } from '../errors.js';
+import { createPosthogReporter, type ExceptionReporter } from '../observability/posthog.js';
 import { createAppRoutes } from './app-routes/index.js';
+import type { AppVariables } from './middleware/session.js';
 import { createPublicRoutes } from './public.js';
 
 export interface CreateAppAuthOptions {
@@ -14,13 +16,19 @@ export interface CreateAppAuthOptions {
   allowlist?: string;
 }
 
+export interface CreateAppObservabilityOptions {
+  key?: string;
+  enabled?: boolean | string;
+}
+
 export interface CreateAppOptions {
   db: AppDb | (() => AppDb);
   env?: string;
   auth?: CreateAppAuthOptions | (() => Auth);
+  observability?: CreateAppObservabilityOptions | (() => ExceptionReporter);
 }
 
-export const createApp = ({ db, env, auth }: CreateAppOptions) => {
+export const createApp = ({ db, env, auth, observability }: CreateAppOptions) => {
   const resolveDb = typeof db === 'function' ? db : () => db;
   const resolveEnv = () => env ?? process.env.MAHERE_ENV ?? 'development';
 
@@ -46,12 +54,42 @@ export const createApp = ({ db, env, auth }: CreateAppOptions) => {
     return cachedAuth;
   };
 
-  const app = new Hono().basePath('/api');
+  let cachedReporter: ExceptionReporter | undefined;
+  const resolveReporter = (): ExceptionReporter => {
+    if (!cachedReporter) {
+      cachedReporter =
+        typeof observability === 'function'
+          ? observability()
+          : createPosthogReporter({
+              key: observability?.key,
+              enabled: observability?.enabled,
+            });
+    }
+    return cachedReporter;
+  };
 
-  app.onError((err, c) => {
+  const app = new Hono<{ Variables: Partial<AppVariables> }>().basePath('/api');
+
+  app.onError(async (err, c) => {
     if (err instanceof DomainError) {
       return c.json({ error: { code: err.code, message: err.message } }, err.status);
     }
+
+    const reporter = resolveReporter();
+    const requestId = c.req.header('x-nf-request-id');
+    const properties: Record<string, unknown> = {
+      route: c.req.routePath,
+      method: c.req.method,
+      env: resolveEnv(),
+      ...(requestId ? { requestId } : {}),
+    };
+
+    reporter.captureException(err, {
+      distinctId: c.get('user')?.id ?? 'anonymous',
+      properties,
+    });
+    await reporter.flush();
+
     console.error('[mahere:error]', err);
     return c.json({ error: { code: 'internal_error', message: 'Internal server error' } }, 500);
   });

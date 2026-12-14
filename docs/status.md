@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Auth (merged to `main` and verified on `mahere-dev`; pending promotion to `mahere-prod`). Last updated: 2026-12-14.
+Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env vars, and verification on `mahere-dev`). Last updated: 2026-12-14.
 
 ## Done
 
@@ -21,12 +21,19 @@ Auth (merged to `main` and verified on `mahere-dev`; pending promotion to `maher
 
 ## Next
 
-1. Promote `main` to `release/prod` (`npm run promote`) and verify closed sign-ups + allowlisted sign-in on `mahere-prod`.
-2. Pick a transactional email provider and verified sending domain before opening production sign-ups.
-3. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
-4. Upgrade to the Netlify Personal plan before opening sign-ups.
+1. Complete PostHog manual setup for `mahere-dev` (create personal API key with `error_tracking:write`, merge [ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16), set `POSTHOG_API_KEY` in the Netlify UI on `mahere-dev`). Add a second PostHog project for `mahere-prod` once on a plan that supports multiple projects (or a separate org).
+2. Promote `main` to `release/prod` (`npm run promote`) and verify Auth (closed sign-ups + allowlisted sign-in) and Observability on `mahere-prod`.
+3. Pick a transactional email provider and verified sending domain before opening production sign-ups.
+4. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
+5. Upgrade to the Netlify Personal plan before opening sign-ups.
 
 ## Changes from plan
+
+- **2026-12-14 (Observability — `@posthog/rollup-plugin`, per-browser opt-out, production-context enabled flag, dev-only project on free tier):**
+  - Chose `@posthog/rollup-plugin@1.8.0` in `vite.config.ts` over the standalone `hog` CLI named in the foundation plan.
+  - Implemented the analytics/replay opt-out as a per-browser Privacy switch on `/app` via `posthog.opt_out_capturing()` / `opt_in_capturing()` (persisted in PostHog's `localStorage+cookie` storage) rather than a DB-persisted cross-device account preference.
+  - Implemented the enabled flag as a `production`-context `VITE_POSTHOG_ENABLED=true` environment variable so deploy previews and local dev stay off unless overridden in `.env`.
+  - PostHog's free plan allows only 1 project per organisation, so only `mahere-dev` is configured initially (`mahere-prod` stays disabled until a second project is available).
 
 - **2026-12-13 (Auth — log-only sender, env-aware sign-up gate, deferred `statuses.project_id` FK):** Compared to [ADR 0004](adr/0004-better-auth-email-otp.md) and the foundation data-model draft:
   - **Email sender:** Deferred selecting a transactional email provider and verified sending domain; shipped an `EmailSender` interface with a log-only console sender (`[mahere:email] ...`) so OTP codes are read from the terminal locally and Netlify function logs when deployed.
@@ -35,6 +42,15 @@ Auth (merged to `main` and verified on `mahere-dev`; pending promotion to `maher
 - **2026-12-13 (`drizzle-orm` / `drizzle-kit` `1.0.0-rc.6`):** Moved `drizzle-orm` and `drizzle-kit` from exact `1.0.0-beta.24` to exact `1.0.0-rc.6` (published `2026-11-20`) so `better-auth@1.7.x` can be installed without a peer-dependency `ERESOLVE` conflict; ran `drizzle-kit up` to upgrade `netlify/database/migrations/20261208070137_thick_nitro/snapshot.json` from format v8 to v10 (`migration.sql` untouched). Recorded in [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) ([ash-c/mahere#4](https://github.com/ash-c/mahere/pull/4)).
 - **2026-12-08 (`src/server/db/client.ts`):** Switched from `drizzle-orm/netlify-db` to `drizzle-orm/neon-http` (when `getDatabase().driver === 'serverless'`) and `drizzle-orm/node-postgres` (when `driver === 'server'`), keeping `@netlify/database`'s `getDatabase()` for connection management. `drizzle-orm@1.0.0-beta.24`'s `netlify-db/session.js` computes `this.clientQuery = httpClient.query ?? httpClient` but invokes `this.httpClient(...)` directly, which throws under `@neondatabase/serverless@^1.1.0` (pulled in by `@netlify/database@2.0.4`) in Netlify Functions serverless mode. Note for the Core plan: `drizzle-orm/neon-http` does not support interactive transactions, so switch the serverless branch to `drizzle-orm/neon-serverless` (using `dbConnection.pool`) or return to `drizzle-orm/netlify-db` once fixed upstream.
 - **2026-12-08 (Observability flush):** Neither `@netlify/functions` v2 `Context` nor `hono/netlify` exposes `context.waitUntil`. As allowed by the plan, the Observability plan will use `await posthog.flush()` before responding.
+
+## Verification notes (Observability implementation)
+
+- **Item 1 (`posthog-js@1.457.12`, published `2026-12-07T08:02:03.855Z`, >= 7 days old):** Verified config keys (`capture_exceptions: true`, `capture_pageview: 'history_change'`, `person_profiles: 'identified_only'`, `session_recording: { maskAllInputs: true, maskTextSelector: '*', recordHeaders: false, recordBody: false }`), relative `api_host: '/ingest'` support, and methods (`captureException`, `opt_out_capturing`, `opt_in_capturing`, `has_opted_out_capturing`, `stopSessionRecording`, `startSessionRecording`).
+- **Item 2 (`@posthog/rollup-plugin@1.8.0`, published `2026-12-04T10:46:53.815Z`, >= 7 days old):** Verified Vite 8 compatibility and option names (`personalApiKey`, `projectId`, `sourcemaps.{enabled,releaseName,releaseVersion,deleteAfterUpload}`). Confirmed the plugin's `config()` hook sets `build.sourcemap: 'hidden'` when `deleteAfterUpload: true`; `vite.config.ts` also sets `build.sourcemap: posthogPlugin ? 'hidden' : false` so builds without credentials emit no `.map` files.
+- **Item 3 (`posthog-node@6.7.0`, published `2026-12-05T12:25:44.375Z`, >= 7 days old):** Verified 6.x options-object form `captureException(err, { distinctId, properties })` (the 5.x positional form logs a deprecation error) and `await client.flush()` as the documented serverless drain method for a reused client.
+- **Item 4 (`c.get('user')` in `app.onError`):** Verified in `src/server/http/app.test.ts` — when an `/api/app/*` route throws after `requireSession`, `c.get('user')?.id` is populated in `app.onError` and passed as `distinctId`.
+- **Item 6 (TanStack Router subscription):** Verified `router.subscribe('onResolved', (event) => ...)` exposes `event.toLocation.pathname`; `App.tsx` syncs the initial route and subscribes to `onResolved`.
+- **Items 5 and 7 (pending deploy/UI verification):** `x-nf-request-id` presence on Netlify Functions requests (omitted from properties when absent) and Netlify UI `POSTHOG_API_KEY` context scoping remain to be confirmed during manual setup and rollout.
 
 ## Verification notes (Auth implementation)
 
@@ -81,6 +97,6 @@ Auth (merged to `main` and verified on `mahere-dev`; pending promotion to `maher
 - `statuses.project_id` has no foreign key until Core adds `projects`.
 - Netlify Free plan shares a 300-credit hard cap with `ashcrockett.netlify.app`; monitor credit usage after the first deploys and upgrade to Personal before opening sign-ups.
 - `drizzle-orm` and `drizzle-kit` are pinned to RC `1.0.0-rc.6` ([ADR 0011](adr/0011-drizzle-1-0-rc-pin.md)); the RCs still ship `drizzle-orm/netlify-db`, but mahere does not use it; revisit at the 1.0 stable release.
-- PostHog (US) and Featurebase accounts will be needed before the Observability and Launch phases.
+- PostHog free plan supports only 1 project, so only `mahere-dev` has PostHog enabled initially (`mahere-prod` stays off until a second project is added). Remaining manual steps for `mahere-dev`: create a personal API key with `error_tracking:write`, merge [ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16), and set `POSTHOG_API_KEY` in the Netlify UI. Featurebase account will be needed before Launch.
 - Node: local Node `v24.13.1` is below `jsdom@31`'s engine requirement (`^24.15.0`). Added `.nvmrc` (`24.15`) and set `package.json` `engines.node` to `>=24.15 <25`; run `nvm install && nvm use` locally.
 - `npm audit` (2026-12-08): 9 vulnerabilities (8 moderate, 1 high), all in dev dependencies; `npm audit --omit=dev` reports 0. High: `tar@7.5.24` (symlink escape, PAX header and DoS advisories). Moderate: `glob@13.0.7`, `minimatch`, `readdir-glob`, `archiver`, `@netlify/zip-it-and-ship-it`, `@netlify/functions-dev`, `@netlify/dev` and `@netlify/vite-plugin` (direct dev dependency). All come in through `@netlify/vite-plugin@3.1.0`. `tar` and `glob` have non-breaking fixes; npm's only fix for the `minimatch` chain is a `@netlify/vite-plugin` downgrade to `2.7.0` (semver-major). Not fixed here; follow-up deps PR using `node ../home-repo/scripts/npm-deps.mjs security`.
