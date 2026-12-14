@@ -52,6 +52,7 @@ export const createApp = ({ db, env, auth }: CreateAppOptions) => {
     if (err instanceof DomainError) {
       return c.json({ error: { code: err.code, message: err.message } }, err.status);
     }
+    console.error('[mahere:error]', err);
     return c.json({ error: { code: 'internal_error', message: 'Internal server error' } }, 500);
   });
 
