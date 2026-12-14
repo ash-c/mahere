@@ -21,7 +21,7 @@ Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env 
 
 ## Next
 
-1. Complete PostHog manual setup (create US org with `mahere-dev` and `mahere-prod` projects, create personal API key with `error_tracking:write`, fill and merge the `ash-c/github-infra` env-var PR, set `POSTHOG_API_KEY` in the Netlify UI on both sites).
+1. Complete PostHog manual setup for `mahere-dev` (create personal API key with `error_tracking:write`, merge [ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16), set `POSTHOG_API_KEY` in the Netlify UI on `mahere-dev`). Add a second PostHog project for `mahere-prod` once on a plan that supports multiple projects (or a separate org).
 2. Promote `main` to `release/prod` (`npm run promote`) and verify Auth (closed sign-ups + allowlisted sign-in) and Observability on `mahere-prod`.
 3. Pick a transactional email provider and verified sending domain before opening production sign-ups.
 4. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
@@ -29,10 +29,11 @@ Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env 
 
 ## Changes from plan
 
-- **2026-12-14 (Observability — `@posthog/rollup-plugin`, per-browser opt-out, production-context enabled flag):**
+- **2026-12-14 (Observability — `@posthog/rollup-plugin`, per-browser opt-out, production-context enabled flag, dev-only project on free tier):**
   - Chose `@posthog/rollup-plugin@1.8.0` in `vite.config.ts` over the standalone `hog` CLI named in the foundation plan.
   - Implemented the analytics/replay opt-out as a per-browser Privacy switch on `/app` via `posthog.opt_out_capturing()` / `opt_in_capturing()` (persisted in PostHog's `localStorage+cookie` storage) rather than a DB-persisted cross-device account preference.
   - Implemented the enabled flag as a `production`-context `VITE_POSTHOG_ENABLED=true` environment variable so deploy previews and local dev stay off unless overridden in `.env`.
+  - PostHog's free plan allows only 1 project per organisation, so only `mahere-dev` is configured initially (`mahere-prod` stays disabled until a second project is available).
 
 - **2026-12-13 (Auth — log-only sender, env-aware sign-up gate, deferred `statuses.project_id` FK):** Compared to [ADR 0004](adr/0004-better-auth-email-otp.md) and the foundation data-model draft:
   - **Email sender:** Deferred selecting a transactional email provider and verified sending domain; shipped an `EmailSender` interface with a log-only console sender (`[mahere:email] ...`) so OTP codes are read from the terminal locally and Netlify function logs when deployed.
@@ -96,6 +97,6 @@ Observability (PR open; pending PostHog project setup, `ash-c/github-infra` env 
 - `statuses.project_id` has no foreign key until Core adds `projects`.
 - Netlify Free plan shares a 300-credit hard cap with `ashcrockett.netlify.app`; monitor credit usage after the first deploys and upgrade to Personal before opening sign-ups.
 - `drizzle-orm` and `drizzle-kit` are pinned to RC `1.0.0-rc.6` ([ADR 0011](adr/0011-drizzle-1-0-rc-pin.md)); the RCs still ship `drizzle-orm/netlify-db`, but mahere does not use it; revisit at the 1.0 stable release.
-- PostHog manual setup steps remain pending before merging Observability: create the US org and `mahere-dev` / `mahere-prod` projects, create a personal API key with `error_tracking:write`, fill and merge the `ash-c/github-infra` env-var PR, and set `POSTHOG_API_KEY` in the Netlify UI. Featurebase account will be needed before Launch.
+- PostHog free plan supports only 1 project, so only `mahere-dev` has PostHog enabled initially (`mahere-prod` stays off until a second project is added). Remaining manual steps for `mahere-dev`: create a personal API key with `error_tracking:write`, merge [ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16), and set `POSTHOG_API_KEY` in the Netlify UI. Featurebase account will be needed before Launch.
 - Node: local Node `v24.13.1` is below `jsdom@31`'s engine requirement (`^24.15.0`). Added `.nvmrc` (`24.15`) and set `package.json` `engines.node` to `>=24.15 <25`; run `nvm install && nvm use` locally.
 - `npm audit` (2026-12-08): 9 vulnerabilities (8 moderate, 1 high), all in dev dependencies; `npm audit --omit=dev` reports 0. High: `tar@7.5.24` (symlink escape, PAX header and DoS advisories). Moderate: `glob@13.0.7`, `minimatch`, `readdir-glob`, `archiver`, `@netlify/zip-it-and-ship-it`, `@netlify/functions-dev`, `@netlify/dev` and `@netlify/vite-plugin` (direct dev dependency). All come in through `@netlify/vite-plugin@3.1.0`. `tar` and `glob` have non-breaking fixes; npm's only fix for the `minimatch` chain is a `@netlify/vite-plugin` downgrade to `2.7.0` (semver-major). Not fixed here; follow-up deps PR using `node ../home-repo/scripts/npm-deps.mjs security`.
