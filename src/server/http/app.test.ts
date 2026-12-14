@@ -2,9 +2,55 @@ import { resolve } from 'node:path';
 import { NetlifyDB } from '@netlify/database-dev';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, type AppDb } from '../db/client.js';
+import type { EmailMessage, EmailSender } from '../email/sender.js';
+import { DomainError } from '../errors.js';
 import { createApp } from './app.js';
 
 const migrationsDir = resolve(process.cwd(), 'netlify/database/migrations');
+const TEST_SECRET = 'test-secret-with-at-least-32-characters-654321';
+
+const createSignedInCookie = async (db: AppDb, email: string) => {
+  const messages: EmailMessage[] = [];
+  const sender: EmailSender = {
+    async send(msg) {
+      messages.push(msg);
+    },
+  };
+  const app = createApp({
+    db,
+    env: 'development',
+    auth: { secret: TEST_SECRET, sender },
+  });
+
+  await app.request('http://localhost/api/auth/email-otp/send-verification-otp', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost',
+      'x-nf-client-connection-ip': '203.0.113.10',
+    },
+    body: JSON.stringify({ email, type: 'sign-in' }),
+  });
+
+  const otp = /\b(\d{6})\b/.exec(messages[0]?.text ?? '')?.[1] ?? '';
+  const signInRes = await app.request('http://localhost/api/auth/sign-in/email-otp', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost',
+      'x-nf-client-connection-ip': '203.0.113.10',
+    },
+    body: JSON.stringify({ email, otp }),
+  });
+
+  const cookie = signInRes.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .filter((pair): pair is string => Boolean(pair))
+    .join('; ');
+
+  return { app, cookie };
+};
 
 describe('HTTP API', () => {
   let netlifyDb: NetlifyDB;
@@ -24,17 +70,31 @@ describe('HTTP API', () => {
     await netlifyDb.stop();
   });
 
-  it('returns 200 with db ok on GET /api/health when the database is reachable', async () => {
-    const app = createApp({ db, env: 'development' });
-    const res = await app.request('/api/health');
+  it('returns 200 with db ok on GET /api/health when no auth secret is configured', async () => {
+    const previousSecret = process.env.BETTER_AUTH_SECRET;
+    delete process.env.BETTER_AUTH_SECRET;
+    try {
+      const app = createApp({ db, env: 'development' });
+      const res = await app.request('/api/health');
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('application/json');
-    expect(await res.json()).toEqual({
-      status: 'ok',
-      env: 'development',
-      db: 'ok',
-    });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('application/json');
+      expect(await res.json()).toEqual({
+        status: 'ok',
+        env: 'development',
+        db: 'ok',
+      });
+
+      const authRes = await app.request('/api/auth/get-session');
+      expect(authRes.status).toBe(500);
+      expect(await authRes.json()).toEqual({
+        error: { code: 'internal_error', message: 'Internal server error' },
+      });
+    } finally {
+      if (previousSecret !== undefined) {
+        process.env.BETTER_AUTH_SECRET = previousSecret;
+      }
+    }
   });
 
   it('uses NETLIFY_DB_URL when createDb is called without arguments', async () => {
@@ -93,15 +153,88 @@ describe('HTTP API', () => {
     });
   });
 
-  it('returns JSON 404 for unknown /api/app/* routes', async () => {
-    const app = createApp({ db, env: 'development' });
-    const res = await app.request('/api/app/nope');
+  it('returns 401 on GET /api/app/me without a session cookie', async () => {
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET },
+    });
+    const res = await app.request('http://localhost/api/app/me');
 
-    expect(res.status).toBe(404);
-    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(res.status).toBe(401);
     expect(await res.json()).toEqual({
+      error: { code: 'unauthenticated', message: 'Authentication required' },
+    });
+  });
+
+  it('rejects POST to /api/app/* with a foreign or missing Origin with 403 csrf_failed', async () => {
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET },
+    });
+
+    const foreignRes = await app.request('http://localhost/api/app/nope', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example.com' },
+    });
+    expect(foreignRes.status).toBe(403);
+    expect(await foreignRes.json()).toEqual({
+      error: { code: 'csrf_failed', message: 'Cross-origin request rejected' },
+    });
+
+    const missingRes = await app.request('http://localhost/api/app/nope', {
+      method: 'POST',
+    });
+    expect(missingRes.status).toBe(403);
+    expect(await missingRes.json()).toEqual({
+      error: { code: 'csrf_failed', message: 'Cross-origin request rejected' },
+    });
+
+    const invalidUrlRes = await app.request('http://localhost/api/app/nope', {
+      method: 'POST',
+      headers: { origin: 'not-a-url' },
+    });
+    expect(invalidUrlRes.status).toBe(403);
+  });
+
+  it('allows POST with an allowed Netlify Origin and returns JSON 404 for unknown authenticated /api/app/* routes', async () => {
+    const { app, cookie } = await createSignedInCookie(db, 'app-routes@example.com');
+
+    const getNotFound = await app.request('http://localhost/api/app/nope', {
+      headers: { cookie },
+    });
+    expect(getNotFound.status).toBe(404);
+    expect(await getNotFound.json()).toEqual({
       error: { code: 'not_found', message: 'Not found' },
     });
+
+    const postSameOrigin = await app.request('http://localhost/api/app/nope', {
+      method: 'POST',
+      headers: {
+        cookie,
+        origin: 'http://localhost',
+      },
+    });
+    expect(postSameOrigin.status).toBe(404);
+
+    const postAllowedPreview = await app.request('http://localhost/api/app/nope', {
+      method: 'POST',
+      headers: {
+        cookie,
+        origin: 'https://deploy-preview-9--mahere-dev.netlify.app',
+      },
+    });
+    expect(postAllowedPreview.status).toBe(404);
+
+    const postHttpProd = await app.request('http://localhost/api/app/nope', {
+      method: 'POST',
+      headers: {
+        cookie,
+        origin: 'http://mahere-prod.netlify.app',
+      },
+    });
+    expect(postHttpProd.status).toBe(403);
   });
 
   it('returns JSON 404 for unknown /api/* routes', async () => {
@@ -114,14 +247,22 @@ describe('HTTP API', () => {
     });
   });
 
-  it('returns JSON 500 from onError when a handler throws', async () => {
+  it('maps DomainError and unexpected errors in onError', async () => {
     const app = createApp({ db, env: 'development' });
+    app.get('/domain-err', () => {
+      throw new DomainError('signups_closed', 'Sign-ups are currently closed.', 403);
+    });
     app.get('/boom', () => {
       throw new Error('unexpected failure');
     });
 
-    const res = await app.request('/api/boom');
+    const domainRes = await app.request('/api/domain-err');
+    expect(domainRes.status).toBe(403);
+    expect(await domainRes.json()).toEqual({
+      error: { code: 'signups_closed', message: 'Sign-ups are currently closed.' },
+    });
 
+    const res = await app.request('/api/boom');
     expect(res.status).toBe(500);
     expect(res.headers.get('content-type')).toContain('application/json');
     expect(await res.json()).toEqual({
