@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Observability (merged to `main` and live on `mahere-dev`; pending promotion to `mahere-prod` and a second PostHog project for prod). Last updated: 2026-12-14.
+Core planned (plans [04-core-db](plans/04-core-db.md) through [07-core-e2e](plans/07-core-e2e.md)); implementation pending. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-16.
 
 ## Done
 
@@ -26,12 +26,15 @@ Observability (merged to `main` and live on `mahere-dev`; pending promotion to `
 ## Next
 
 1. Upgrade to the Netlify Personal plan (only 37 / 300 Free credits remaining) before further deploys or opening sign-ups.
-2. Promote `main` to `release/prod` (`npm run promote`) and verify Auth (closed sign-ups + allowlisted sign-in) on `mahere-prod`.
-3. Add a second PostHog project for `mahere-prod` once on a plan that supports multiple projects (or a separate org), then add its env vars in `ash-c/github-infra` and `POSTHOG_API_KEY` in the Netlify UI.
-4. Pick a transactional email provider and verified sending domain before opening production sign-ups.
-5. In Core, switch the serverless DB driver to `drizzle-orm/neon-serverless` (for interactive transactions) and add the `statuses.project_id -> projects.id` FK.
+2. Implement Core in order: [04-core-db](plans/04-core-db.md) (`neon-serverless` driver, `projects`, `items`, `item_events`, `statuses.project_id` FK) -> [05-core-api](plans/05-core-api.md) (entitlements, services, `/api/v1` and `/api/app/status-template` routes) -> [06-core-ui](plans/06-core-ui.md) (projects dashboard, `/app/settings`, board, item detail) -> [07-core-e2e](plans/07-core-e2e.md) (Playwright + axe + CI `e2e` job).
+3. Pick a transactional email provider and verified sending domain before opening production sign-ups.
+4. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
 
 ## Changes from plan
+
+- **2026-12-16 (Core split into four plans; prod promotion deferred):**
+  - Split Core into four sequential, self-contained plans — [04-core-db](plans/04-core-db.md), [05-core-api](plans/05-core-api.md), [06-core-ui](plans/06-core-ui.md), and [07-core-e2e](plans/07-core-e2e.md) — shipping one PR per area with plain session-authenticated `/api/v1` routes (deferring the operation registry to the Public API plan), full transactional `item_events` writes, and Playwright + axe e2e locally and in CI.
+  - Deferred production promotion (`npm run promote`), the second PostHog project for `mahere-prod`, and opening production sign-ups until pre-launch.
 
 - **2026-12-14 (Observability — `@posthog/rollup-plugin`, per-browser opt-out, production-context enabled flag, dev-only project on free tier):**
   - Chose `@posthog/rollup-plugin@1.8.0` in `vite.config.ts` over the standalone `hog` CLI named in the foundation plan.
