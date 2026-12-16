@@ -120,7 +120,7 @@ Only the directories used by the foundation scaffold exist initially; later plan
 
 1. **Auth (done):** Better Auth + email OTP, sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
 2. **Observability (done on dev; prod project deferred):** PostHog dev project, `/ingest` proxy, browser init + masking + error boundary + opt-out toggle, `posthog-node` in `onError`, source maps.
-3. **Core:** Projects, statuses (live inheritance, copy-on-write, reassign), items, entitlements enforcement, board UI, Playwright + axe.
+3. **Core (plans 04–07):** Projects, statuses (live inheritance, copy-on-write, reassign), items, entitlements enforcement, board UI, Playwright + axe (`04-core-db`, `05-core-api`, `06-core-ui`, `07-core-e2e`).
 4. **Public API + MCP:** Operation registry, `/api/v1`, API keys, rate limits, OpenAPI, `/mcp`, parity tests.
 5. **Billing:** Polar plugin, checkout/portal, webhook sync, grace period and read-only overflow locking, billing UI.
 6. **Webhooks:** Private management API/UI, `item_events` fan-out, signed delivery, retries, SSRF guards.
