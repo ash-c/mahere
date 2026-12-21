@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core in progress: plan [04-core-db](plans/04-core-db.md) split into `core/db-driver` (`neon-serverless` driver switch) and `core/db-schema` (tables, FK, indexes), with plans [05-core-api](plans/05-core-api.md) through [07-core-e2e](plans/07-core-e2e.md) following. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
+Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema`), unblocking [05-core-api](plans/05-core-api.md), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
 
 ## Done
 
@@ -21,6 +21,7 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) split into `core/db-dri
 - [x] PostHog US project created for `mahere-dev` (project ID `816162`); non-secret env vars configured via Terraform ([ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16)) and `POSTHOG_API_KEY` personal API key (`error_tracking:write`) configured in the Netlify UI on `mahere-dev` (2026-12-14).
 - [x] Observability rollout verified on deploy preview and `mahere-dev` (2026-12-14): `/ingest/e/` proxies to PostHog and live Web Analytics (active users and pages) verified in PostHog by Ash.
 - [x] Core DB driver (`core/db-driver`, [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)): switched `src/server/db/client.ts` serverless branch from `drizzle-orm/neon-http` to `drizzle-orm/neon-serverless` over `dbConnection.pool`, attached pool `'error'` listener in both branches, added transaction commit/rollback and pool listener tests, recorded [ADR 0012](adr/0012-neon-serverless-driver.md), and verified on `deploy-preview-11` (first hit and post-idle).
+- [x] Core DB schema (`core/db-schema`, companion to [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11), completing plan [04-core-db](plans/04-core-db.md)): added `projects`, `items`, and `item_events` tables, wired the deferred `statuses.project_id -> projects.id` cascade FK, added `statuses_project_idx`, `items_status_idx`, `item_events_user_created_idx`, and `item_events_item_created_idx` in migration `20261221211251_fancy_stone_men`, and added metadata, `information_schema`, and cascade tests.
 - [x] Upgraded Netlify team `ash-c` to the Personal plan (2026-12-22).
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-14:** Netlify credit usage after Auth and Observability deploys: 37 / 300 credits remaining (263 used, shared with `ashcrockett.netlify.app`).
@@ -28,12 +29,16 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) split into `core/db-dri
 
 ## Next
 
-1. Confirm Netlify function logs on `deploy-preview-11` show no unhandled pool `'error'`, merge `core/db-driver` ([ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)), and repeat `/api/health` on `https://mahere-dev.netlify.app`.
-2. Implement `core/db-schema` (`projects`, `items`, `item_events`, `statuses.project_id` FK, migration); plan [05-core-api](plans/05-core-api.md) waits for both `core/db-driver` and `core/db-schema`, followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md).
-3. Pick a transactional email provider and verified sending domain before opening production sign-ups.
-4. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
+1. Plan [05-core-api](plans/05-core-api.md) is unblocked (plan [04-core-db](plans/04-core-db.md) complete via [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema`), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md).
+2. Pick a transactional email provider and verified sending domain before opening production sign-ups.
+3. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
 
 ## Changes from plan
+
+- **2026-12-22 (Core DB schema — index refinements and schema test FK lookup):**
+  - Completed the `core/db-schema` half of the [04-core-db](plans/04-core-db.md) split (companion to `core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)).
+  - Dropped the planned `statuses_user_project_idx` (redundant prefix of `statuses_user_project_key_unique`) and added `statuses_project_idx (project_id)`, `items_status_idx (status_id)`, and `item_events_item_created_idx (item_id, created_at)` alongside `item_events_user_created_idx (user_id, created_at)`.
+  - Updated `src/server/db/schema.test.ts` to look up foreign keys by column name rather than array index (`foreignKeys[0]`) now that `statuses` has two foreign keys.
 
 - **2026-12-18 (Core DB split into two PRs; option B cached pool error listener; ADR 0012):**
   - Split [04-core-db](plans/04-core-db.md) into two independent PRs: `core/db-driver` (`drizzle-orm/neon-serverless` driver switch) and `core/db-schema` (`projects`, `items`, `item_events`, `statuses.project_id` FK, and migration).
@@ -52,10 +57,15 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) split into `core/db-dri
 - **2026-12-13 (Auth — log-only sender, env-aware sign-up gate, deferred `statuses.project_id` FK):** Compared to [ADR 0004](adr/0004-better-auth-email-otp.md) and the foundation data-model draft:
   - **Email sender:** Deferred selecting a transactional email provider and verified sending domain; shipped an `EmailSender` interface with a log-only console sender (`[mahere:email] ...`) so OTP codes are read from the terminal locally and Netlify function logs when deployed.
   - **Sign-up gate:** Added an environment-aware default (`open` outside production, `closed` in production) overridable via `app_meta` key `signups` (`{ "mode": "open" | "closed" }`), plus a Netlify-UI-only `MAHERE_SIGNUP_ALLOWLIST` bypass, enforced in `databaseHooks.user.create.before` and silent-skipped in `sendVerificationOTP` for disallowed unknown emails.
-  - **`statuses.project_id` FK:** Created `statuses` with nullable `project_id` and `UNIQUE NULLS NOT DISTINCT (user_id, project_id, key)` without a foreign key yet; Core will add the FK once `projects` exists.
+  - **`statuses.project_id` FK:** Created `statuses` with nullable `project_id` and `UNIQUE NULLS NOT DISTINCT (user_id, project_id, key)` without a foreign key yet; Core will add the FK once `projects` exists. (Resolved on 2026-12-22: `statuses.project_id -> projects.id` cascade FK added in `core/db-schema`.)
 - **2026-12-13 (`drizzle-orm` / `drizzle-kit` `1.0.0-rc.6`):** Moved `drizzle-orm` and `drizzle-kit` from exact `1.0.0-beta.24` to exact `1.0.0-rc.6` (published `2026-11-20`) so `better-auth@1.7.x` can be installed without a peer-dependency `ERESOLVE` conflict; ran `drizzle-kit up` to upgrade `netlify/database/migrations/20261208070137_thick_nitro/snapshot.json` from format v8 to v10 (`migration.sql` untouched). Recorded in [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) ([ash-c/mahere#4](https://github.com/ash-c/mahere/pull/4)).
 - **2026-12-08 (`src/server/db/client.ts`):** Switched from `drizzle-orm/netlify-db` to `drizzle-orm/neon-http` (when `getDatabase().driver === 'serverless'`) and `drizzle-orm/node-postgres` (when `driver === 'server'`), keeping `@netlify/database`'s `getDatabase()` for connection management. `drizzle-orm@1.0.0-beta.24`'s `netlify-db/session.js` computes `this.clientQuery = httpClient.query ?? httpClient` but invokes `this.httpClient(...)` directly, which throws under `@neondatabase/serverless@^1.1.0` (pulled in by `@netlify/database@2.0.4`) in Netlify Functions serverless mode. (Resolved on 2026-12-18: serverless branch switched to `drizzle-orm/neon-serverless` over `dbConnection.pool` in [ADR 0012](adr/0012-neon-serverless-driver.md).)
 - **2026-12-08 (Observability flush):** Neither `@netlify/functions` v2 `Context` nor `hono/netlify` exposes `context.waitUntil`. As allowed by the plan, the Observability plan will use `await posthog.flush()` before responding.
+
+## Verification notes (Core DB schema)
+
+- **Item 4 (generated SQL):** Verified `npm run db:generate` created `netlify/database/migrations/20261221211251_fancy_stone_men/migration.sql` with `CREATE TABLE` for `item_events`, `items`, and `projects`, `ALTER TABLE "statuses" ADD CONSTRAINT "statuses_project_id_projects_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE`, all four indexes (`item_events_user_created_idx`, `item_events_item_created_idx`, `items_status_idx`, `statuses_project_idx`), no drop or recreate of `statuses_user_project_key_unique`, and no changes to earlier migrations; re-running `npm run db:generate` reported no diff.
+- **Cascade note (`items.status_id` `NO ACTION`):** Verified against `@netlify/database-dev` that `DELETE FROM projects` cascades cleanly to its `items` and project `statuses` while preserving template statuses and `item_events`. Note that `DELETE FROM "user"` while the user still owns items fails with `23503` on `items_status_id_statuses_id_fkey` because PostgreSQL fires `statuses_user_id_user_id_fkey` (created in an earlier migration) before `projects_user_id_user_id_fkey`, checking non-deferrable `NO ACTION` at the end of the inner `DELETE FROM statuses` trigger statement; any future account-deletion flow should delete `projects` before `user` in a transaction.
 
 ## Verification notes (Core DB driver)
 
