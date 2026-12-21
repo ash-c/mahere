@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema`), unblocking [05-core-api](plans/05-core-api.md), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
+Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)), unblocking [05-core-api](plans/05-core-api.md), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
 
 ## Done
 
@@ -21,7 +21,7 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 - [x] PostHog US project created for `mahere-dev` (project ID `816162`); non-secret env vars configured via Terraform ([ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16)) and `POSTHOG_API_KEY` personal API key (`error_tracking:write`) configured in the Netlify UI on `mahere-dev` (2026-12-14).
 - [x] Observability rollout verified on deploy preview and `mahere-dev` (2026-12-14): `/ingest/e/` proxies to PostHog and live Web Analytics (active users and pages) verified in PostHog by Ash.
 - [x] Core DB driver (`core/db-driver`, [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)): switched `src/server/db/client.ts` serverless branch from `drizzle-orm/neon-http` to `drizzle-orm/neon-serverless` over `dbConnection.pool`, attached pool `'error'` listener in both branches, added transaction commit/rollback and pool listener tests, recorded [ADR 0012](adr/0012-neon-serverless-driver.md), and verified on `deploy-preview-11` (first hit and post-idle).
-- [x] Core DB schema (`core/db-schema`, companion to [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11), completing plan [04-core-db](plans/04-core-db.md)): added `projects`, `items`, and `item_events` tables, wired the deferred `statuses.project_id -> projects.id` cascade FK, added `statuses_project_idx`, `items_status_idx`, `item_events_user_created_idx`, and `item_events_item_created_idx` in migration `20261221211251_fancy_stone_men`, and added metadata, `information_schema`, and cascade tests.
+- [x] Core DB schema (`core/db-schema`, [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13), companion to [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11), completing plan [04-core-db](plans/04-core-db.md)): added `projects`, `items`, and `item_events` tables, wired the deferred `statuses.project_id -> projects.id` cascade FK, added `statuses_project_idx`, `items_status_idx`, `item_events_user_created_idx`, and `item_events_item_created_idx` in migration `20261221211251_fancy_stone_men`, and added metadata, `information_schema`, and cascade tests.
 - [x] Upgraded Netlify team `ash-c` to the Personal plan (2026-12-22).
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-14:** Netlify credit usage after Auth and Observability deploys: 37 / 300 credits remaining (263 used, shared with `ashcrockett.netlify.app`).
@@ -29,7 +29,7 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 
 ## Next
 
-1. Plan [05-core-api](plans/05-core-api.md) is unblocked (plan [04-core-db](plans/04-core-db.md) complete via [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema`), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md).
+1. Plan [05-core-api](plans/05-core-api.md) is unblocked (plan [04-core-db](plans/04-core-db.md) complete via [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md).
 2. Pick a transactional email provider and verified sending domain before opening production sign-ups.
 3. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
 
@@ -66,6 +66,8 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 
 - **Item 4 (generated SQL):** Verified `npm run db:generate` created `netlify/database/migrations/20261221211251_fancy_stone_men/migration.sql` with `CREATE TABLE` for `item_events`, `items`, and `projects`, `ALTER TABLE "statuses" ADD CONSTRAINT "statuses_project_id_projects_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE`, all four indexes (`item_events_user_created_idx`, `item_events_item_created_idx`, `items_status_idx`, `statuses_project_idx`), no drop or recreate of `statuses_user_project_key_unique`, and no changes to earlier migrations; re-running `npm run db:generate` reported no diff.
 - **Cascade note (`items.status_id` `NO ACTION`):** Verified against `@netlify/database-dev` that `DELETE FROM projects` cascades cleanly to its `items` and project `statuses` while preserving template statuses and `item_events`. Note that `DELETE FROM "user"` while the user still owns items fails with `23503` on `items_status_id_statuses_id_fkey` because PostgreSQL fires `statuses_user_id_user_id_fkey` (created in an earlier migration) before `projects_user_id_user_id_fkey`, checking non-deferrable `NO ACTION` at the end of the inner `DELETE FROM statuses` trigger statement; any future account-deletion flow should delete `projects` before `user` in a transaction.
+
+- **Deploy preview (`deploy-preview-13--mahere-dev.netlify.app`, `2026-12-21 21:18:53 UTC`):** `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` (`x-nf-request-id: 01MAD7HED4V0MCP7S16K2Y7F37`); unauthenticated `GET /api/app/me` returned `401 unauthenticated` (`x-nf-request-id: 01MAD7HEWJFZP724YT00KHPJ1W`); `GET /api/auth/get-session` returned `200 null` (`x-nf-request-id: 01MAD7HFBNE0AVZA6DEBEZ92EF`).
 
 ## Verification notes (Core DB driver)
 
