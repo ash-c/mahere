@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -87,6 +88,26 @@ export const rateLimit = pgTable('rate_limit', {
   lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
 });
 
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    itemSeq: integer('item_seq').notNull().default(0),
+    statusesCustomizedAt: timestamp('statuses_customized_at', { withTimezone: true }),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    lockedAt: timestamp('locked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique('projects_user_key_unique').on(table.userId, table.key)],
+);
+
 export const statusCategoryEnum = pgEnum('status_category', [
   'backlog',
   'unstarted',
@@ -102,7 +123,7 @@ export const statuses = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
-    projectId: uuid('project_id'),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
     key: text('key').notNull(),
     name: text('name').notNull(),
     category: statusCategoryEnum('category').notNull(),
@@ -112,6 +133,52 @@ export const statuses = pgTable(
     unique('statuses_user_project_key_unique')
       .on(table.userId, table.projectId, table.key)
       .nullsNotDistinct(),
+    index('statuses_project_idx').on(table.projectId),
+  ],
+);
+
+export const items = pgTable(
+  'items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    statusId: uuid('status_id')
+      .notNull()
+      .references(() => statuses.id),
+    priority: integer('priority').notNull().default(0),
+    rank: text('rank').notNull(),
+    dueOn: date('due_on'),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('items_project_number_unique').on(table.projectId, table.number),
+    index('items_status_idx').on(table.statusId),
+  ],
+);
+
+export const itemEvents = pgTable(
+  'item_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id'),
+    itemId: uuid('item_id'),
+    type: text('type').notNull(),
+    payload: jsonb('payload').notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('item_events_user_created_idx').on(table.userId, table.createdAt),
+    index('item_events_item_created_idx').on(table.itemId, table.createdAt),
   ],
 );
 
