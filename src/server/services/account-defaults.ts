@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { AppDb } from '../db/client.js';
+import type { DbExecutor } from '../db/executor.js';
 import { billingAccounts, statuses, user } from '../db/schema.js';
 
 export const DEFAULT_ACCOUNT_STATUSES = [
@@ -10,7 +11,7 @@ export const DEFAULT_ACCOUNT_STATUSES = [
   { key: 'cancelled', name: 'Cancelled', category: 'cancelled', position: 4 },
 ] as const;
 
-export const ensureAccountDefaults = async (db: AppDb, userId: string): Promise<void> => {
+export const ensureAccountDefaults = async (db: DbExecutor, userId: string): Promise<void> => {
   await db
     .insert(statuses)
     .values(
@@ -33,7 +34,7 @@ export const ensureAccountDefaults = async (db: AppDb, userId: string): Promise<
     .onConflictDoNothing();
 };
 
-export const getAccountPlan = async (db: AppDb, userId: string): Promise<'free' | 'pro'> => {
+export const getAccountPlan = async (db: DbExecutor, userId: string): Promise<'free' | 'pro'> => {
   const rows = await db
     .select({ plan: billingAccounts.plan })
     .from(billingAccounts)

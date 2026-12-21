@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)), unblocking [05-core-api](plans/05-core-api.md), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
+Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)); plan [05-core-api](plans/05-core-api.md) is in progress as 5 sequential PRs (PR 1 of 5: `core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
 
 ## Done
 
@@ -23,6 +23,7 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 - [x] Core DB driver (`core/db-driver`, [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)): switched `src/server/db/client.ts` serverless branch from `drizzle-orm/neon-http` to `drizzle-orm/neon-serverless` over `dbConnection.pool`, attached pool `'error'` listener in both branches, added transaction commit/rollback and pool listener tests, recorded [ADR 0012](adr/0012-neon-serverless-driver.md), and verified on `deploy-preview-11` (first hit and post-idle).
 - [x] Core DB schema (`core/db-schema`, [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13), companion to [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11), completing plan [04-core-db](plans/04-core-db.md)): added `projects`, `items`, and `item_events` tables, wired the deferred `statuses.project_id -> projects.id` cascade FK, added `statuses_project_idx`, `items_status_idx`, `item_events_user_created_idx`, and `item_events_item_created_idx` in migration `20261221211251_fancy_stone_men`, and added metadata, `information_schema`, and cascade tests.
 - [x] Upgraded Netlify team `ash-c` to the Personal plan (2026-12-22).
+- [x] Core API PR 1 of 5 — foundation (`core/api-foundation`, [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)): extended `DomainError` with `details` and spread them in `app.onError`, wired `/api/v1` (`src/server/http/public.ts`) with `requireSameOrigin` + `requireSession`, added `DbExecutor` (`src/server/db/executor.ts`) and widened `account-defaults` helpers, added `isUniqueViolation` (`src/server/db/errors.ts`), `lockAccount` (`src/server/services/locks.ts`), `PLANS` + entitlement helpers (`src/server/entitlements/plans.ts`), `appendEvent` + `ITEM_EVENT_TYPES` (`src/server/services/events.ts`), identifier parsers (`src/server/services/identifiers.ts`), Zod `parseBody`/`parseQuery` helpers (`src/server/http/validation.ts`), and `apiErrorSchema` (`src/shared/errors.ts`).
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-14:** Netlify credit usage after Auth and Observability deploys: 37 / 300 credits remaining (263 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-22:** Netlify upgraded to Personal plan.
@@ -34,6 +35,13 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 3. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
 
 ## Changes from plan
+
+- **2026-12-22 (Core API split into 5 PRs; 422 status invariants; `lockAccount`, `DbExecutor`, manual Zod parsing):**
+  - Split [05-core-api](plans/05-core-api.md) into 5 sequential PRs (PR 1: `core/api-foundation`, followed by projects, statuses, items/reassignment, and copy-on-write/routes), keeping the approved plan frozen.
+  - Settled on **`422 invalid_status_invariant`** for status invariant violations (reserving `400` for `validation_error` and `409` for `conflict`).
+  - Added `lockAccount(tx, userId)` (`ensureAccountDefaults` followed by `SELECT 1 FROM billing_accounts WHERE user_id = $1 FOR UPDATE`) to serialise per-user count and invariant checks (e.g. `maxProjects` races and concurrent status deletes).
+  - Added `DbExecutor` (`AppDb | Parameters<Parameters<AppDb['transaction']>[0]>[0]`) in `src/server/db/executor.ts` so service helpers accept both `AppDb` and transaction `tx` from either driver.
+  - Added manual Zod parsing helpers (`parseBody` and `parseQuery` in `src/server/http/validation.ts`) throwing `400 validation_error` with `{ issues: [{ path, message }] }` instead of adding `@hono/zod-validator`.
 
 - **2026-12-22 (Core DB schema — index refinements and schema test FK lookup):**
   - Completed the `core/db-schema` half of the [04-core-db](plans/04-core-db.md) split (companion to `core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)).
@@ -61,6 +69,17 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 - **2026-12-13 (`drizzle-orm` / `drizzle-kit` `1.0.0-rc.6`):** Moved `drizzle-orm` and `drizzle-kit` from exact `1.0.0-beta.24` to exact `1.0.0-rc.6` (published `2026-11-20`) so `better-auth@1.7.x` can be installed without a peer-dependency `ERESOLVE` conflict; ran `drizzle-kit up` to upgrade `netlify/database/migrations/20261208070137_thick_nitro/snapshot.json` from format v8 to v10 (`migration.sql` untouched). Recorded in [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) ([ash-c/mahere#4](https://github.com/ash-c/mahere/pull/4)).
 - **2026-12-08 (`src/server/db/client.ts`):** Switched from `drizzle-orm/netlify-db` to `drizzle-orm/neon-http` (when `getDatabase().driver === 'serverless'`) and `drizzle-orm/node-postgres` (when `driver === 'server'`), keeping `@netlify/database`'s `getDatabase()` for connection management. `drizzle-orm@1.0.0-beta.24`'s `netlify-db/session.js` computes `this.clientQuery = httpClient.query ?? httpClient` but invokes `this.httpClient(...)` directly, which throws under `@neondatabase/serverless@^1.1.0` (pulled in by `@netlify/database@2.0.4`) in Netlify Functions serverless mode. (Resolved on 2026-12-18: serverless branch switched to `drizzle-orm/neon-serverless` over `dbConnection.pool` in [ADR 0012](adr/0012-neon-serverless-driver.md).)
 - **2026-12-08 (Observability flush):** Neither `@netlify/functions` v2 `Context` nor `hono/netlify` exposes `context.waitUntil`. As allowed by the plan, the Observability plan will use `await posthog.flush()` before responding.
+
+## Verification notes (Core API foundation)
+
+- **`DbExecutor` typing:** Verified `AppDb | Parameters<Parameters<AppDb['transaction']>[0]>[0]` type-checks cleanly under `tsc --noEmit -p tsconfig.server.json` and runs `.select`, `.insert`, `.update`, and `.delete` on both `AppDb` and `tx` in `src/server/db/executor.test.ts`.
+- **`lockAccount` (`FOR UPDATE`):** Verified `src/server/services/locks.test.ts` seeds missing defaults, emits `SELECT 1 FROM "billing_accounts" WHERE "billing_accounts"."user_id" = $1 FOR UPDATE`, and rolls back cleanly on transaction failure. Note: `@netlify/database-dev` runs single-backend PGlite, so cross-session row-lock blocking is enforced by real PostgreSQL/Neon rather than simulated in PGlite tests.
+- **Deploy preview (`deploy-preview-14--mahere-dev.netlify.app`, `2026-12-21 22:59:20 UTC`):**
+  - `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` (`x-nf-request-id: 01MADD9CGHPEVEN8NVYGN70CMZ`).
+  - Unauthenticated `GET /api/v1/projects` returned `401 {"error":{"code":"unauthenticated","message":"Authentication required"}}` (`x-nf-request-id: 01MADD9D7QFVT745RVQ30JK2KG`).
+  - Foreign-origin `POST /api/v1/projects` returned `403 {"error":{"code":"csrf_failed","message":"Cross-origin request rejected"}}` (`x-nf-request-id: 01MADD9E9W8YJG3ZW292AZRAJD`).
+  - Unauthenticated `GET /api/app/me` returned `401 unauthenticated` (`x-nf-request-id: 01MADD9DJQ4YGEX9MM5SXG6G98`); `GET /api/auth/get-session` returned `200 null` (`x-nf-request-id: 01MADD9DX8EVH1A225DJDKEJF4`).
+  - Authenticated `/api/v1/*` -> `404 not_found` is verified in `src/server/http/app.test.ts` (signed-in preview check requires reading an OTP from Netlify function logs).
 
 ## Verification notes (Core DB schema)
 
