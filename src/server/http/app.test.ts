@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { NetlifyDB } from '@netlify/database-dev';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { apiErrorSchema } from '../../shared/errors.js';
 import type { Auth } from '../auth/auth.js';
 import { createDb, type AppDb } from '../db/client.js';
 import type { EmailMessage, EmailSender } from '../email/sender.js';
@@ -144,14 +145,54 @@ describe('HTTP API', () => {
     });
   });
 
-  it('returns JSON 404 for unknown /api/v1/* routes', async () => {
-    const app = createApp({ db, env: 'development' });
-    const res = await app.request('/api/v1/nope');
+  it('returns 401 for unauthenticated /api/v1/* and 404 once authenticated', async () => {
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET },
+    });
+    const unauthRes = await app.request('http://localhost/api/v1/nope');
 
-    expect(res.status).toBe(404);
-    expect(res.headers.get('content-type')).toContain('application/json');
-    expect(await res.json()).toEqual({
+    expect(unauthRes.status).toBe(401);
+    expect(unauthRes.headers.get('content-type')).toContain('application/json');
+    expect(apiErrorSchema.parse(await unauthRes.json())).toEqual({
+      error: { code: 'unauthenticated', message: 'Authentication required' },
+    });
+
+    const { app: authedApp, cookie } = await createSignedInCookie(db, 'v1-routes@example.com');
+    const authedRes = await authedApp.request('http://localhost/api/v1/nope', {
+      headers: { cookie },
+    });
+
+    expect(authedRes.status).toBe(404);
+    expect(authedRes.headers.get('content-type')).toContain('application/json');
+    expect(apiErrorSchema.parse(await authedRes.json())).toEqual({
       error: { code: 'not_found', message: 'Not found' },
+    });
+  });
+
+  it('rejects POST to /api/v1/* with a foreign or missing Origin with 403 csrf_failed', async () => {
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET },
+    });
+
+    const foreignRes = await app.request('http://localhost/api/v1/nope', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example.com' },
+    });
+    expect(foreignRes.status).toBe(403);
+    expect(apiErrorSchema.parse(await foreignRes.json())).toEqual({
+      error: { code: 'csrf_failed', message: 'Cross-origin request rejected' },
+    });
+
+    const missingRes = await app.request('http://localhost/api/v1/nope', {
+      method: 'POST',
+    });
+    expect(missingRes.status).toBe(403);
+    expect(apiErrorSchema.parse(await missingRes.json())).toEqual({
+      error: { code: 'csrf_failed', message: 'Cross-origin request rejected' },
     });
   });
 
@@ -295,6 +336,11 @@ describe('HTTP API', () => {
     app.get('/domain-err', () => {
       throw new DomainError('signups_closed', 'Sign-ups are currently closed.', 403);
     });
+    app.get('/plan-err', () => {
+      throw new DomainError('plan_required', 'Upgrade to Pro.', 403, {
+        entitlement: 'customStatuses',
+      });
+    });
     app.get('/boom', () => {
       throw new Error('unexpected boom');
     });
@@ -305,6 +351,17 @@ describe('HTTP API', () => {
 
     const domainRes = await app.request('/api/domain-err');
     expect(domainRes.status).toBe(403);
+    expect(captureException).not.toHaveBeenCalled();
+
+    const planRes = await app.request('/api/plan-err');
+    expect(planRes.status).toBe(403);
+    expect(apiErrorSchema.parse(await planRes.json())).toEqual({
+      error: {
+        code: 'plan_required',
+        message: 'Upgrade to Pro.',
+        entitlement: 'customStatuses',
+      },
+    });
     expect(captureException).not.toHaveBeenCalled();
 
     const boomRes = await app.request('/api/boom', {

@@ -72,7 +72,10 @@ export const createApp = ({ db, env, auth, observability }: CreateAppOptions) =>
 
   app.onError(async (err, c) => {
     if (err instanceof DomainError) {
-      return c.json({ error: { code: err.code, message: err.message } }, err.status);
+      return c.json(
+        { error: { code: err.code, message: err.message, ...err.details } },
+        err.status,
+      );
     }
 
     const reporter = resolveReporter();
@@ -108,7 +111,7 @@ export const createApp = ({ db, env, auth, observability }: CreateAppOptions) =>
 
   app.on(['GET', 'POST'], '/auth/*', (c) => resolveAuth().handler(c.req.raw));
 
-  app.route('/v1', createPublicRoutes());
+  app.route('/v1', createPublicRoutes({ resolveDb, resolveAuth }));
   app.route('/app', createAppRoutes({ resolveDb, resolveAuth }));
 
   return app;

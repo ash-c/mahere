@@ -26,13 +26,14 @@ Use Node 24 and npm with the committed `package-lock.json`.
 
 ## Layering rules
 
-- `src/server/services/` (added in later plans) owns all database access. HTTP routes, MCP handlers, and workers never query the DB directly.
+- `src/server/services/` owns all database access. HTTP routes, MCP handlers, and workers never query the DB directly.
 - Every service query is scoped by `user_id`. Each account is isolated; there are no teams or sharing.
 - Entitlement and plan limit checks live in the service layer so REST, MCP, and UI share identical rules and error codes.
 
 ## API rules
 
 - Public operations live only in the shared operation registry (`src/server/operations/`, added in the Public API plan) and stay strictly limited to **projects, project statuses, and items**.
+- Until the Public API plan introduces the operation registry and API keys, `/api/v1` is temporarily mounted as plain session-only Hono routes (`requireSameOrigin` + `requireSession`) in `src/server/http/public.ts`.
 - Every registered public operation is mounted under `/api/v1`, exposed as an MCP tool on `/mcp`, and included in the generated OpenAPI spec.
 - Everything else (account, account status template, API keys, webhooks, billing, support, settings) goes in the private session-only API under `/api/app`. Private routes are plain Hono routes and are never registered in the public operation registry.
 
@@ -58,6 +59,7 @@ Use Node 24 and npm with the committed `package-lock.json`.
 - `drizzle-orm` and `drizzle-kit` are pinned to exact `1.0.0-rc.6` (published 2026-11-20; see ADR 0011). Don't float or auto-upgrade them across RC or stable releases without running `npm run check`, confirming `npm run db:generate` produces no diff, and checking the deploy preview's `/api/health`.
 - Never run `drizzle-kit push` or `drizzle-kit migrate` against a hosted database. Generate migrations into `netlify/database/migrations/` and commit them so Netlify applies them on deploy.
 - Migrations are immutable once applied; breaking schema changes use expand -> migrate -> contract.
+- The `statuses.project_id -> projects.id` (`ON DELETE CASCADE`) foreign key is in place (added in `core/db-schema`).
 
 ## Environments and promotion
 
