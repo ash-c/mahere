@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core planned (plans [04-core-db](plans/04-core-db.md) through [07-core-e2e](plans/07-core-e2e.md)); implementation pending. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-16.
+Core in progress: plan [04-core-db](plans/04-core-db.md) split into `core/db-driver` (`neon-serverless` driver switch) and `core/db-schema` (tables, FK, indexes), with plans [05-core-api](plans/05-core-api.md) through [07-core-e2e](plans/07-core-e2e.md) following. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
 
 ## Done
 
@@ -20,17 +20,24 @@ Core planned (plans [04-core-db](plans/04-core-db.md) through [07-core-e2e](plan
 - [x] Observability implementation PR merged ([ash-c/mahere#8](https://github.com/ash-c/mahere/pull/8)): `/ingest` Netlify proxy, `posthog-js@1.457.12` browser client with full replay masking, `/sign-in` replay exclusion, `ErrorBoundary`, per-browser Privacy opt-out switch on `/app`, `posthog-node@6.7.0` in Hono `onError` (5xx/unexpected only, awaited flush), and `@posthog/rollup-plugin@1.8.0` source-map upload.
 - [x] PostHog US project created for `mahere-dev` (project ID `816162`); non-secret env vars configured via Terraform ([ash-c/github-infra#16](https://github.com/ash-c/github-infra/pull/16)) and `POSTHOG_API_KEY` personal API key (`error_tracking:write`) configured in the Netlify UI on `mahere-dev` (2026-12-14).
 - [x] Observability rollout verified on deploy preview and `mahere-dev` (2026-12-14): `/ingest/e/` proxies to PostHog and live Web Analytics (active users and pages) verified in PostHog by Ash.
+- [x] Core DB driver (`core/db-driver`, [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)): switched `src/server/db/client.ts` serverless branch from `drizzle-orm/neon-http` to `drizzle-orm/neon-serverless` over `dbConnection.pool`, attached pool `'error'` listener in both branches, added transaction commit/rollback and pool listener tests, recorded [ADR 0012](adr/0012-neon-serverless-driver.md), and verified on `deploy-preview-11` (first hit and post-idle).
+- [x] Upgraded Netlify team `ash-c` to the Personal plan (2026-12-22).
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-14:** Netlify credit usage after Auth and Observability deploys: 37 / 300 credits remaining (263 used, shared with `ashcrockett.netlify.app`).
+- **2026-12-22:** Netlify upgraded to Personal plan.
 
 ## Next
 
-1. Upgrade to the Netlify Personal plan (only 37 / 300 Free credits remaining) before further deploys or opening sign-ups.
-2. Implement Core in order: [04-core-db](plans/04-core-db.md) (`neon-serverless` driver, `projects`, `items`, `item_events`, `statuses.project_id` FK) -> [05-core-api](plans/05-core-api.md) (entitlements, services, `/api/v1` and `/api/app/status-template` routes) -> [06-core-ui](plans/06-core-ui.md) (projects dashboard, `/app/settings`, board, item detail) -> [07-core-e2e](plans/07-core-e2e.md) (Playwright + axe + CI `e2e` job).
+1. Confirm Netlify function logs on `deploy-preview-11` show no unhandled pool `'error'`, merge `core/db-driver` ([ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11)), and repeat `/api/health` on `https://mahere-dev.netlify.app`.
+2. Implement `core/db-schema` (`projects`, `items`, `item_events`, `statuses.project_id` FK, migration); plan [05-core-api](plans/05-core-api.md) waits for both `core/db-driver` and `core/db-schema`, followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md).
 3. Pick a transactional email provider and verified sending domain before opening production sign-ups.
 4. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
 
 ## Changes from plan
+
+- **2026-12-18 (Core DB split into two PRs; option B cached pool error listener; ADR 0012):**
+  - Split [04-core-db](plans/04-core-db.md) into two independent PRs: `core/db-driver` (`drizzle-orm/neon-serverless` driver switch) and `core/db-schema` (`projects`, `items`, `item_events`, `statuses.project_id` FK, and migration).
+  - Chose option B for serverless pooling: keep the module-scoped cached `dbConnection.pool` in `netlify/functions/api.ts` and attach `dbConnection.pool.on('error', ...)` in both branches so idle disconnects log instead of crashing the function (no new dependency; default 10s `idleTimeoutMillis` kept). Rejected per-request pools and hybrid HTTP + transaction-only pools. Recorded in [ADR 0012](adr/0012-neon-serverless-driver.md).
 
 - **2026-12-16 (Core split into four plans; prod promotion deferred):**
   - Split Core into four sequential, self-contained plans — [04-core-db](plans/04-core-db.md), [05-core-api](plans/05-core-api.md), [06-core-ui](plans/06-core-ui.md), and [07-core-e2e](plans/07-core-e2e.md) — shipping one PR per area with plain session-authenticated `/api/v1` routes (deferring the operation registry to the Public API plan), full transactional `item_events` writes, and Playwright + axe e2e locally and in CI.
@@ -47,8 +54,17 @@ Core planned (plans [04-core-db](plans/04-core-db.md) through [07-core-e2e](plan
   - **Sign-up gate:** Added an environment-aware default (`open` outside production, `closed` in production) overridable via `app_meta` key `signups` (`{ "mode": "open" | "closed" }`), plus a Netlify-UI-only `MAHERE_SIGNUP_ALLOWLIST` bypass, enforced in `databaseHooks.user.create.before` and silent-skipped in `sendVerificationOTP` for disallowed unknown emails.
   - **`statuses.project_id` FK:** Created `statuses` with nullable `project_id` and `UNIQUE NULLS NOT DISTINCT (user_id, project_id, key)` without a foreign key yet; Core will add the FK once `projects` exists.
 - **2026-12-13 (`drizzle-orm` / `drizzle-kit` `1.0.0-rc.6`):** Moved `drizzle-orm` and `drizzle-kit` from exact `1.0.0-beta.24` to exact `1.0.0-rc.6` (published `2026-11-20`) so `better-auth@1.7.x` can be installed without a peer-dependency `ERESOLVE` conflict; ran `drizzle-kit up` to upgrade `netlify/database/migrations/20261208070137_thick_nitro/snapshot.json` from format v8 to v10 (`migration.sql` untouched). Recorded in [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) ([ash-c/mahere#4](https://github.com/ash-c/mahere/pull/4)).
-- **2026-12-08 (`src/server/db/client.ts`):** Switched from `drizzle-orm/netlify-db` to `drizzle-orm/neon-http` (when `getDatabase().driver === 'serverless'`) and `drizzle-orm/node-postgres` (when `driver === 'server'`), keeping `@netlify/database`'s `getDatabase()` for connection management. `drizzle-orm@1.0.0-beta.24`'s `netlify-db/session.js` computes `this.clientQuery = httpClient.query ?? httpClient` but invokes `this.httpClient(...)` directly, which throws under `@neondatabase/serverless@^1.1.0` (pulled in by `@netlify/database@2.0.4`) in Netlify Functions serverless mode. Note for the Core plan: `drizzle-orm/neon-http` does not support interactive transactions, so switch the serverless branch to `drizzle-orm/neon-serverless` (using `dbConnection.pool`) or return to `drizzle-orm/netlify-db` once fixed upstream.
+- **2026-12-08 (`src/server/db/client.ts`):** Switched from `drizzle-orm/netlify-db` to `drizzle-orm/neon-http` (when `getDatabase().driver === 'serverless'`) and `drizzle-orm/node-postgres` (when `driver === 'server'`), keeping `@netlify/database`'s `getDatabase()` for connection management. `drizzle-orm@1.0.0-beta.24`'s `netlify-db/session.js` computes `this.clientQuery = httpClient.query ?? httpClient` but invokes `this.httpClient(...)` directly, which throws under `@neondatabase/serverless@^1.1.0` (pulled in by `@netlify/database@2.0.4`) in Netlify Functions serverless mode. (Resolved on 2026-12-18: serverless branch switched to `drizzle-orm/neon-serverless` over `dbConnection.pool` in [ADR 0012](adr/0012-neon-serverless-driver.md).)
 - **2026-12-08 (Observability flush):** Neither `@netlify/functions` v2 `Context` nor `hono/netlify` exposes `context.waitUntil`. As allowed by the plan, the Observability plan will use `await posthog.flush()` before responding.
+
+## Verification notes (Core DB driver)
+
+- **Item 1 (pool type):** Verified `@netlify/database@2.0.4`'s `getDatabase()` returns `pool: new NeonPool({ connectionString })` (`@neondatabase/serverless` `Pool`, subclassing `pg.Pool`) in `serverless` mode, and `drizzle-orm/neon-serverless@1.0.0-rc.6`'s `drizzle({ client: dbConnection.pool })` accepts it directly with no new dependency.
+- **Item 2 (`ws` fallback):** Verified `getDatabase()` invokes `ensureNeonWebSocket()`, which sets `neonConfig.webSocketConstructor = ws` automatically when global `WebSocket` is undefined (and uses Node 24's built-in `WebSocket` when present).
+- **Item 3 (`AppDb` typing & teardown):** Verified `export type AppDb = ReturnType<typeof createDb>` (union of `NeonDatabase` and `NodePgDatabase`) type-checks cleanly under `tsc --noEmit -p tsconfig.server.json` with `db.transaction(...)`, Better Auth's `drizzleAdapter(db, ...)`, and `$client.end()` teardown (no explicit `PgAsyncDatabase` return annotation needed; only `(err: Error)` on `dbConnection.pool.on('error', ...)`).
+- **Deploy preview (`deploy-preview-11--mahere-dev.netlify.app`):**
+  - First hit (`2026-12-18 08:45:31 UTC`): `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` (`x-nf-request-id: 01MA457V2FVC6FWFSWHDY9D1PC`); `GET /api/auth/get-session` returned `200 null`; unauthenticated `GET /api/app/me` returned `401 unauthenticated`.
+  - Post-idle hit (`2026-12-21 20:39:20 UTC`, > 15 min idle): `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` (`x-nf-request-id: 01MAD58XS6CDWC1T083KPM347F`); `GET /api/auth/get-session` returned `200 null`; unauthenticated `GET /api/app/me` returned `401 unauthenticated`. Function log check pending in Netlify UI.
 
 ## Verification notes (Observability implementation)
 
@@ -108,7 +124,6 @@ Core planned (plans [04-core-db](plans/04-core-db.md) through [07-core-e2e](plan
 
 - OTP codes appear in Netlify function logs on every site until a real email sender exists. Only Ash's Netlify account can read them, and a closed prod doesn't log codes for non-allowlisted emails. A real sender and verified domain must exist before prod sign-ups open.
 - `statuses.project_id` has no foreign key until Core adds `projects`.
-- Netlify Free plan shares a 300-credit hard cap with `ashcrockett.netlify.app`; only 37 / 300 credits remain as of 2026-12-14 — upgrade to Personal before further deploys or opening sign-ups.
 - `drizzle-orm` and `drizzle-kit` are pinned to RC `1.0.0-rc.6` ([ADR 0011](adr/0011-drizzle-1-0-rc-pin.md)); the RCs still ship `drizzle-orm/netlify-db`, but mahere does not use it; revisit at the 1.0 stable release.
 - PostHog free plan supports only 1 project, so only `mahere-dev` has PostHog enabled (`mahere-prod` stays off until a second project is added). Featurebase account will be needed before Launch.
 - Node: local Node `v24.13.1` is below `jsdom@31`'s engine requirement (`^24.15.0`). Added `.nvmrc` (`24.15`) and set `package.json` `engines.node` to `>=24.15 <25`; run `nvm install && nvm use` locally.
