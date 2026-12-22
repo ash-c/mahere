@@ -79,7 +79,11 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 ## Verification notes (Auth sign-up and rolling sessions)
 
 - **Local checks (`auth/signup-sessions`, 2026-12-22):** `npm run check` (`lint`, `format:check`, `typecheck`, `test:coverage` with 80% per-file gates, `build`) passed, and `npm run db:generate` produced no schema diff.
-- **Deploy preview & manual e2e:** pending deploy preview URL; verify `/api/health` 200, `/api/auth/get-session` 200 `null`, unauthenticated `/api/app/me` 401, and Ash's manual sign-up, sign-out/sign-in, unknown-email no-code, and 30-day `mahere.session_token` `Max-Age` checks.
+- **Deploy preview (`deploy-preview-15--mahere-dev.netlify.app`, `2026-12-22 09:58 UTC`):**
+  - `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` (`x-nf-request-id: 01MAEK10SE835AYADQ435G62JG`).
+  - `GET /api/auth/get-session` returned `200 null` (`x-nf-request-id: 01MAEK117N7YSF184HBHCMDXAR`).
+  - Unauthenticated `GET /api/app/me` returned `401 {"error":{"code":"unauthenticated","message":"Authentication required"}}` (`x-nf-request-id: 01MAEK11Y2P7JSK8PZ5HTRFPZ4`).
+- **Manual e2e (pending Ash):** sign up with a new email and first name landing on `/app`, sign out and sign in again, confirm unknown-email sign-in logs no OTP code, and confirm `mahere.session_token` `Max-Age` is ~30 days.
 
 ## Verification notes (Core API foundation)
 
