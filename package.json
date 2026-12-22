@@ -40,7 +40,7 @@
   "devDependencies": {
     "@eslint/js": "9.39.5",
     "@netlify/database-dev": "1.0.2",
-    "@netlify/functions": "6.2.0",
+    "@netlify/functions": "7.0.0",
     "@netlify/vite-plugin": "3.2.0",
     "@posthog/rollup-plugin": "1.8.1",
     "@tanstack/router-plugin": "1.170.1",
