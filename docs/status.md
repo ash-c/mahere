@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)); plan [05-core-api](plans/05-core-api.md) is in progress as 5 sequential PRs (PR 1 of 5: `core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
+Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)); plan [05-core-api](plans/05-core-api.md) is in progress as 5 sequential PRs (PR 1 of 5: `core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md) (explicit `/sign-up` + `/sign-in` and 30-day rolling sessions) implemented on `auth/signup-sessions`. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
 
 ## Done
 
@@ -24,6 +24,7 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 - [x] Core DB schema (`core/db-schema`, [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13), companion to [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11), completing plan [04-core-db](plans/04-core-db.md)): added `projects`, `items`, and `item_events` tables, wired the deferred `statuses.project_id -> projects.id` cascade FK, added `statuses_project_idx`, `items_status_idx`, `item_events_user_created_idx`, and `item_events_item_created_idx` in migration `20261221211251_fancy_stone_men`, and added metadata, `information_schema`, and cascade tests.
 - [x] Upgraded Netlify team `ash-c` to the Personal plan (2026-12-22).
 - [x] Core API PR 1 of 5 — foundation (`core/api-foundation`, [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)): extended `DomainError` with `details` and spread them in `app.onError`, wired `/api/v1` (`src/server/http/public.ts`) with `requireSameOrigin` + `requireSession`, added `DbExecutor` (`src/server/db/executor.ts`) and widened `account-defaults` helpers, added `isUniqueViolation` (`src/server/db/errors.ts`), `lockAccount` (`src/server/services/locks.ts`), `PLANS` + entitlement helpers (`src/server/entitlements/plans.ts`), `appendEvent` + `ITEM_EVENT_TYPES` (`src/server/services/events.ts`), identifier parsers (`src/server/services/identifiers.ts`), Zod `parseBody`/`parseQuery` helpers (`src/server/http/validation.ts`), and `apiErrorSchema` (`src/shared/errors.ts`).
+- [x] Auth sign-up/sign-in split and 30-day rolling sessions (`auth/signup-sessions`, plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md)): added `src/shared/auth.ts`, `parseAuthIntent` + `normalizeFirstName` in `src/server/services/signups.ts`, 30-day rolling Better Auth sessions (`updateAge: 1d`, 5-min `cookieCache`), intent-aware `sendVerificationOTP` (no-enumeration drop for unknown sign-in emails, existing-account copy on sign-up), `400 first_name_required` backstop in `user.create.before`, shared `OtpAuthForm` + `errors.ts`, `/sign-up` route (first name + email), updated `/sign-in` + `/` links, `_authed.tsx` `useSession` guard + `refetchOnWindowFocus: true`, `/sign-up` in `RECORDING_PAUSED_ROUTES`, and [ADR 0013](adr/0013-session-lifetime-and-explicit-signup.md).
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-14:** Netlify credit usage after Auth and Observability deploys: 37 / 300 credits remaining (263 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-22:** Netlify upgraded to Personal plan.
@@ -35,6 +36,11 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 3. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
 
 ## Changes from plan
+
+- **2026-12-22 (Auth sign-up/sign-in split and 30-day rolling sessions — plan 08, ADR 0013):**
+  - Split the single email-OTP flow into explicit `/sign-up` (first name + email) and `/sign-in` routes using the `x-mahere-auth-intent: sign-up | sign-in` header on `POST /api/auth/email-otp/send-verification-otp` (defaulting to `sign-in` so unknown emails on sign-in send no code) and a `400 first_name_required` backstop in `databaseHooks.user.create.before`.
+  - Plan [07-core-e2e](plans/07-core-e2e.md) is frozen; its `globalSetup` must sign up a fresh test email through `/sign-up` (with a first name) rather than `/sign-in` on a fresh database.
+  - Existing accounts created with `name = ''` (including Ash's `mahere-dev` account) continue to work; editing the user's name belongs to Core UI `/app/settings` ([06-core-ui](plans/06-core-ui.md)) and is out of scope here.
 
 - **2026-12-22 (Core API split into 5 PRs; 422 status invariants; `lockAccount`, `DbExecutor`, manual Zod parsing):**
   - Split [05-core-api](plans/05-core-api.md) into 5 sequential PRs (PR 1: `core/api-foundation`, followed by projects, statuses, items/reassignment, and copy-on-write/routes), keeping the approved plan frozen.
@@ -69,6 +75,11 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 - **2026-12-13 (`drizzle-orm` / `drizzle-kit` `1.0.0-rc.6`):** Moved `drizzle-orm` and `drizzle-kit` from exact `1.0.0-beta.24` to exact `1.0.0-rc.6` (published `2026-11-20`) so `better-auth@1.7.x` can be installed without a peer-dependency `ERESOLVE` conflict; ran `drizzle-kit up` to upgrade `netlify/database/migrations/20261208070137_thick_nitro/snapshot.json` from format v8 to v10 (`migration.sql` untouched). Recorded in [ADR 0011](adr/0011-drizzle-1-0-rc-pin.md) ([ash-c/mahere#4](https://github.com/ash-c/mahere/pull/4)).
 - **2026-12-08 (`src/server/db/client.ts`):** Switched from `drizzle-orm/netlify-db` to `drizzle-orm/neon-http` (when `getDatabase().driver === 'serverless'`) and `drizzle-orm/node-postgres` (when `driver === 'server'`), keeping `@netlify/database`'s `getDatabase()` for connection management. `drizzle-orm@1.0.0-beta.24`'s `netlify-db/session.js` computes `this.clientQuery = httpClient.query ?? httpClient` but invokes `this.httpClient(...)` directly, which throws under `@neondatabase/serverless@^1.1.0` (pulled in by `@netlify/database@2.0.4`) in Netlify Functions serverless mode. (Resolved on 2026-12-18: serverless branch switched to `drizzle-orm/neon-serverless` over `dbConnection.pool` in [ADR 0012](adr/0012-neon-serverless-driver.md).)
 - **2026-12-08 (Observability flush):** Neither `@netlify/functions` v2 `Context` nor `hono/netlify` exposes `context.waitUntil`. As allowed by the plan, the Observability plan will use `await posthog.flush()` before responding.
+
+## Verification notes (Auth sign-up and rolling sessions)
+
+- **Local checks (`auth/signup-sessions`, 2026-12-22):** `npm run check` (`lint`, `format:check`, `typecheck`, `test:coverage` with 80% per-file gates, `build`) passed, and `npm run db:generate` produced no schema diff.
+- **Deploy preview & manual e2e:** pending deploy preview URL; verify `/api/health` 200, `/api/auth/get-session` 200 `null`, unauthenticated `/api/app/me` 401, and Ash's manual sign-up, sign-out/sign-in, unknown-email no-code, and 30-day `mahere.session_token` `Max-Age` checks.
 
 ## Verification notes (Core API foundation)
 

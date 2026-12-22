@@ -40,6 +40,7 @@ Use Node 24 and npm with the committed `package-lock.json`.
 ## Auth rules
 
 - The sign-up gate lives only in `src/server/services/signups.ts`.
+- Account creation requires `x-mahere-auth-intent: sign-up` on the OTP send and a valid first name in `user.create.before`; intent and name helpers live in `src/server/services/signups.ts`.
 - Every `/api/app` route uses `requireSession` and `requireSameOrigin`.
 - A real email sender must never log codes.
 - `MAHERE_SIGNUP_ALLOWLIST` lives only in the Netlify UI (never in git or `ash-c/github-infra`).

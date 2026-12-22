@@ -1,6 +1,6 @@
 import { posthog, type PostHog, type PostHogConfig } from 'posthog-js';
 
-export const RECORDING_PAUSED_ROUTES = ['/sign-in'] as const;
+export const RECORDING_PAUSED_ROUTES = ['/sign-in', '/sign-up'] as const;
 
 export interface PosthogEnv {
   VITE_POSTHOG_ENABLED?: string;

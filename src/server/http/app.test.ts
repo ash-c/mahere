@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { NetlifyDB } from '@netlify/database-dev';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { AUTH_INTENT_HEADER } from '../../shared/auth.js';
 import { apiErrorSchema } from '../../shared/errors.js';
 import type { Auth } from '../auth/auth.js';
 import { createDb, type AppDb } from '../db/client.js';
@@ -31,6 +32,7 @@ const createSignedInCookie = async (db: AppDb, email: string) => {
       'content-type': 'application/json',
       origin: 'http://localhost',
       'x-nf-client-connection-ip': '203.0.113.10',
+      [AUTH_INTENT_HEADER]: 'sign-up',
     },
     body: JSON.stringify({ email, type: 'sign-in' }),
   });
@@ -43,7 +45,7 @@ const createSignedInCookie = async (db: AppDb, email: string) => {
       origin: 'http://localhost',
       'x-nf-client-connection-ip': '203.0.113.10',
     },
-    body: JSON.stringify({ email, otp }),
+    body: JSON.stringify({ email, otp, name: 'Test' }),
   });
 
   const cookie = signInRes.headers

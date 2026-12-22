@@ -7,8 +7,11 @@ import { appMeta } from '../db/schema.js';
 import { DomainError } from '../errors.js';
 import {
   assertSignupAllowed,
+  FIRST_NAME_MAX_LENGTH,
   getSignupPolicy,
   isSignupAllowed,
+  normalizeFirstName,
+  parseAuthIntent,
   parseSignupAllowlist,
 } from './signups.js';
 
@@ -91,5 +94,33 @@ describe('signups service', () => {
       code: 'signups_closed',
       status: 403,
     } satisfies Partial<DomainError>);
+  });
+
+  it('parses auth intent headers with sign-in as the safe default', () => {
+    expect(parseAuthIntent('sign-up')).toBe('sign-up');
+    expect(parseAuthIntent('  SIGN-UP  ')).toBe('sign-up');
+    expect(parseAuthIntent('sign-in')).toBe('sign-in');
+    expect(parseAuthIntent(null)).toBe('sign-in');
+    expect(parseAuthIntent(undefined)).toBe('sign-in');
+    expect(parseAuthIntent('')).toBe('sign-in');
+    expect(parseAuthIntent('register')).toBe('sign-in');
+  });
+
+  it('normalizes and validates first names', () => {
+    expect(normalizeFirstName('  Ash  ')).toBe('Ash');
+    expect(normalizeFirstName('A')).toBe('A');
+    expect(normalizeFirstName('a'.repeat(FIRST_NAME_MAX_LENGTH))).toBe(
+      'a'.repeat(FIRST_NAME_MAX_LENGTH),
+    );
+    expect(normalizeFirstName('a'.repeat(FIRST_NAME_MAX_LENGTH + 1))).toBe(null);
+    expect(normalizeFirstName('')).toBe(null);
+    expect(normalizeFirstName('   ')).toBe(null);
+    expect(normalizeFirstName('Ash\x00')).toBe(null);
+    expect(normalizeFirstName('Ash\nCrockett')).toBe(null);
+    expect(normalizeFirstName('Ash\tC')).toBe(null);
+    expect(normalizeFirstName(null)).toBe(null);
+    expect(normalizeFirstName(undefined)).toBe(null);
+    expect(normalizeFirstName(42)).toBe(null);
+    expect(normalizeFirstName({})).toBe(null);
   });
 });

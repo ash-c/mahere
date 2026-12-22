@@ -33,11 +33,20 @@ const HomePage = () => {
             </Text>
           </VStack>
 
-          <ChakraLink asChild colorPalette="teal" fontWeight="medium">
-            <RouterLink to={isSignedIn ? '/app' : '/sign-in'}>
-              {isSignedIn ? 'Open app' : 'Sign in'}
-            </RouterLink>
-          </ChakraLink>
+          {isSignedIn ? (
+            <ChakraLink asChild colorPalette="teal" fontWeight="medium">
+              <RouterLink to="/app">Open app</RouterLink>
+            </ChakraLink>
+          ) : (
+            <HStack gap={4}>
+              <ChakraLink asChild colorPalette="teal" fontWeight="medium">
+                <RouterLink to="/sign-in">Sign in</RouterLink>
+              </ChakraLink>
+              <ChakraLink asChild colorPalette="teal" fontWeight="medium">
+                <RouterLink to="/sign-up">Sign up</RouterLink>
+              </ChakraLink>
+            </HStack>
+          )}
         </HStack>
 
         <Box borderWidth="1px" borderRadius="md" p={4} w="full">

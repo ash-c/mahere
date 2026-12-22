@@ -1,36 +1,9 @@
-import { Box, Button, Field, Heading, HStack, Input, Text, VStack } from '@chakra-ui/react';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { Link as ChakraLink, Text } from '@chakra-ui/react';
+import { createFileRoute, Link as RouterLink, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
-import { authClient } from '../auth/client.js';
-
-interface AuthClientError {
-  code?: string;
-  status?: number;
-  message?: string;
-}
-
-const getSafeRedirect = (redirect?: string): string => {
-  if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
-    return redirect;
-  }
-  return '/app';
-};
-
-export const formatAuthError = (error: AuthClientError): string => {
-  if (error.status === 429) {
-    return 'Too many requests. Please wait a minute and try again.';
-  }
-  if (error.code === 'signups_closed') {
-    return 'Sign-ups are currently closed.';
-  }
-  if (error.code === 'TOO_MANY_ATTEMPTS') {
-    return 'Too many invalid attempts. Request a new code to try again.';
-  }
-  if (error.code === 'INVALID_OTP' || error.code === 'OTP_EXPIRED') {
-    return 'That code is invalid or expired. Check the code and try again.';
-  }
-  return error.message ?? 'Something went wrong. Please try again.';
-};
+import { authClient, sendOtp } from '../auth/client.js';
+import { formatAuthError, getSafeRedirect } from '../auth/errors.js';
+import { OtpAuthForm } from '../auth/OtpAuthForm.js';
 
 const SignInPage = () => {
   const navigate = useNavigate();
@@ -47,10 +20,7 @@ const SignInPage = () => {
     setIsSubmitting(true);
 
     try {
-      const result = await authClient.emailOtp.sendVerificationOtp({
-        email: email.trim(),
-        type: 'sign-in',
-      });
+      const result = await sendOtp(email, 'sign-in');
       if (result.error) {
         setErrorMessage(formatAuthError(result.error));
         return;
@@ -86,85 +56,41 @@ const SignInPage = () => {
   };
 
   return (
-    <Box maxW="md" mx="auto" py={16} px={6}>
-      <VStack align="stretch" gap={6}>
-        <VStack align="start" gap={2}>
-          <Heading as="h1" size="2xl">
-            Sign in to Mahere
-          </Heading>
-          <Text color="fg.muted">
-            {step === 'email'
-              ? 'Enter your email address to receive a one-time sign-in code.'
-              : `Enter the 6-digit code sent to ${email.trim()}.`}
-          </Text>
-        </VStack>
-
-        {errorMessage && (
-          <Box
-            role="alert"
-            borderWidth="1px"
-            borderColor="red.500"
-            borderRadius="md"
-            p={3}
-            color="red.600"
-          >
-            <Text>{errorMessage}</Text>
-          </Box>
-        )}
-
-        {step === 'email' ? (
-          <form onSubmit={handleSendCode}>
-            <VStack align="stretch" gap={4}>
-              <Field.Root required>
-                <Field.Label>Email address</Field.Label>
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  autoComplete="email"
-                  placeholder="you@example.com"
-                />
-              </Field.Root>
-              <Button type="submit" colorPalette="teal" loading={isSubmitting}>
-                Send sign-in code
-              </Button>
-            </VStack>
-          </form>
-        ) : (
-          <form onSubmit={handleVerifyCode}>
-            <VStack align="stretch" gap={4}>
-              <Field.Root required>
-                <Field.Label>One-time code</Field.Label>
-                <Input
-                  type="text"
-                  value={otp}
-                  onChange={(event) => setOtp(event.target.value)}
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  placeholder="123456"
-                />
-              </Field.Root>
-              <HStack gap={3}>
-                <Button type="submit" colorPalette="teal" loading={isSubmitting} flex={1}>
-                  Verify and sign in
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setStep('email');
-                    setOtp('');
-                    setErrorMessage(null);
-                  }}
-                >
-                  Change email
-                </Button>
-              </HStack>
-            </VStack>
-          </form>
-        )}
-      </VStack>
-    </Box>
+    <OtpAuthForm
+      title="Sign in to Mahere"
+      description={
+        step === 'email'
+          ? 'Enter your email address to receive a one-time sign-in code.'
+          : `If an account exists for ${email.trim()}, we've sent a 6-digit code.`
+      }
+      step={step}
+      errorMessage={errorMessage}
+      email={email}
+      onEmailChange={setEmail}
+      otp={otp}
+      onOtpChange={setOtp}
+      isSubmitting={isSubmitting}
+      sendLabel="Send sign-in code"
+      verifyLabel="Verify and sign in"
+      changeLabel="Change email"
+      onSendCode={handleSendCode}
+      onVerifyCode={handleVerifyCode}
+      onChangeStep={() => {
+        setStep('email');
+        setOtp('');
+        setErrorMessage(null);
+      }}
+      footer={
+        <Text fontSize="sm" color="fg.muted">
+          New to Mahere?{' '}
+          <ChakraLink asChild colorPalette="teal" fontWeight="medium">
+            <RouterLink to="/sign-up" search={redirectParam ? { redirect: redirectParam } : {}}>
+              Create an account
+            </RouterLink>
+          </ChakraLink>
+        </Text>
+      }
+    />
   );
 };
 
