@@ -1,5 +1,5 @@
 import type { Config } from '@netlify/functions';
-import { handle } from 'hono/netlify';
+import { handle } from '@hono/netlify';
 import { createDb, type AppDb } from '../../src/server/db/client.js';
 import { createConsoleSender } from '../../src/server/email/sender.js';
 import { createApp } from '../../src/server/http/app.js';
