@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)); plan [05-core-api](plans/05-core-api.md) is in progress as 5 sequential PRs (PR 1 of 5: `core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md) (explicit `/sign-up` + `/sign-in` and 30-day rolling sessions) implemented on `auth/signup-sessions`. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-22.
+Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)); plan [05-core-api](plans/05-core-api.md) is in progress as 5 sequential PRs (PR 1 of 5: `core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md) (explicit `/sign-up` + `/sign-in` and 30-day rolling sessions) implemented on `auth/signup-sessions`. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-23.
 
 ## Done
 
@@ -25,7 +25,8 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 - [x] Upgraded Netlify team `ash-c` to the Personal plan (2026-12-22).
 - [x] Core API PR 1 of 5 — foundation (`core/api-foundation`, [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)): extended `DomainError` with `details` and spread them in `app.onError`, wired `/api/v1` (`src/server/http/public.ts`) with `requireSameOrigin` + `requireSession`, added `DbExecutor` (`src/server/db/executor.ts`) and widened `account-defaults` helpers, added `isUniqueViolation` (`src/server/db/errors.ts`), `lockAccount` (`src/server/services/locks.ts`), `PLANS` + entitlement helpers (`src/server/entitlements/plans.ts`), `appendEvent` + `ITEM_EVENT_TYPES` (`src/server/services/events.ts`), identifier parsers (`src/server/services/identifiers.ts`), Zod `parseBody`/`parseQuery` helpers (`src/server/http/validation.ts`), and `apiErrorSchema` (`src/shared/errors.ts`).
 - [x] Auth sign-up/sign-in split and 30-day rolling sessions (`auth/signup-sessions`, plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md)): added `src/shared/auth.ts`, `parseAuthIntent` + `normalizeFirstName` in `src/server/services/signups.ts`, 30-day rolling Better Auth sessions (`updateAge: 1d`, 5-min `cookieCache`), intent-aware `sendVerificationOTP` (no-enumeration drop for unknown sign-in emails, existing-account copy on sign-up), `400 first_name_required` backstop in `user.create.before`, shared `OtpAuthForm` + `errors.ts`, `/sign-up` route (first name + email), updated `/sign-in` + `/` links, `_authed.tsx` `useSession` guard + `refetchOnWindowFocus: true`, `/sign-up` in `RECORDING_PAUSED_ROUTES`, and [ADR 0013](adr/0013-session-lifetime-and-explicit-signup.md).
-- [x] Upgraded `hono` from `4.13.23` to `5.0.3` and moved the Netlify adapter to `@hono/netlify@1.0.2` (`deps/hono-5`): swapped `hono/netlify` for `@hono/netlify` in `netlify/functions/api.ts`, replaced removed `c.req.routePath` with `routePath(c)` from `hono/route` in `src/server/http/app.ts`, and noted the adapter move in [ADR 0001](adr/0001-spa-plus-hono-api.md) and `AGENTS.md`.
+- [x] Upgraded `@netlify/functions` from `6.2.0` to exact `7.0.0` (published `2026-12-10`), the major deferred from [ash-c/mahere#12](https://github.com/ash-c/mahere/pull/12) ([ash-c/mahere#16](https://github.com/ash-c/mahere/pull/16)): types-only, no source changes. `7.1.1` (published `2026-12-18`) was skipped under the 7-day rule. `@netlify/functions-dev@2.0.22` keeps its own nested `6.2.0` for the `npm run dev` emulator.
+- [x] Upgraded `hono` from `4.13.23` to `5.0.3` (published `2026-12-14`) and moved the Netlify adapter to `@hono/netlify@1.0.2` (published `2026-10-08`), the major deferred from [ash-c/mahere#12](https://github.com/ash-c/mahere/pull/12) (`deps/hono-5`, [ash-c/mahere#19](https://github.com/ash-c/mahere/pull/19)): swapped `hono/netlify` for `@hono/netlify` in `netlify/functions/api.ts`, replaced removed `c.req.routePath` with `routePath(c)` from `hono/route` in `src/server/http/app.ts`, and noted the adapter move in [ADR 0001](adr/0001-spa-plus-hono-api.md) and `AGENTS.md`.
 - **2026-12-08:** Netlify credit usage after the first deploys: 233.6 / 300 credits remaining (66.4 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-14:** Netlify credit usage after Auth and Observability deploys: 37 / 300 credits remaining (263 used, shared with `ashcrockett.netlify.app`).
 - **2026-12-22:** Netlify upgraded to Personal plan.
@@ -79,8 +80,19 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 
 ## Verification notes (Hono 5 upgrade)
 
-- **Local checks (`deps/hono-5`, 2026-12-22):** `npm ci` resolved cleanly (`hono@5.0.3` published 2026-12-14, `@hono/netlify@1.0.2` published 2026-10-08), `npm run check` (`lint`, `format:check`, `typecheck`, `test:coverage` with 80% per-file gates, `build`) passed, and `npm run db:generate` produced no schema diff.
+- **Local checks (`deps/hono-5`, 2026-12-22):** `npm ci` resolved cleanly (`hono@5.0.3` published `2026-12-14`, `@hono/netlify@1.0.2` published `2026-10-08`), `npm run check` (`lint`, `format:check`, `typecheck`, `test:coverage` with 80% per-file gates, `build`) passed, and `npm run db:generate` produced no schema diff.
 - **Local `@netlify/vite-plugin` function emulation smoke test:** verified `GET /api/health` (`200`, `db: "ok"`), unauthenticated `GET /api/app/me` and `GET /api/v1/projects` (`401 unauthenticated`), foreign-origin `POST /api/app/me` (`403 csrf_failed`), `GET /api/auth/get-session` (`200 null`), and `/api/auth/email-otp/*` send + sign-in round trip (`200`).
+- **Deploy preview (`deploy-preview-19--mahere-dev.netlify.app`, `2026-12-22 23:29 UTC`):**
+  - `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` (`x-nf-request-id: 01MAG1CSX59218D2CXAPCQ8QQ6`).
+  - `GET /api/auth/get-session` returned `200 null` (`x-nf-request-id: 01MAG1CTHYQGE9GWV3Y82MZHB5`).
+  - Unauthenticated `GET /api/app/me` returned `401 {"error":{"code":"unauthenticated","message":"Authentication required"}}` (`x-nf-request-id: 01MAG1CTX5AH7Q67C7HTR99VF4`).
+  - Unauthenticated `GET /api/v1/projects` returned `401 {"error":{"code":"unauthenticated","message":"Authentication required"}}` (`x-nf-request-id: 01MAG1CV78GFEF6W6XAFPDW6SZ`).
+  - Foreign-origin `POST /api/app/me` returned `403 {"error":{"code":"csrf_failed","message":"Cross-origin request rejected"}}` (`x-nf-request-id: 01MAG1CVGFT2KFX4PSGTG0TM2P`).
+
+## Verification notes (`@netlify/functions` 7)
+
+- **Local checks (`deps/netlify-functions-7`, 2026-12-23):** `npm ci && npm run check` passed with no source edits; `Config` and `handle(app)` in `netlify/functions/api.ts` type-check under `tsconfig.server.json`.
+- **Deploy preview (`deploy-preview-16--mahere-dev.netlify.app`, `2026-12-22 22:49:28 UTC`):** `GET /api/health` returned `200 {"status":"ok","env":"development","db":"ok"}` (`x-nf-request-id: 01MAFZ4254CAN2Y504S826WY94`); unauthenticated `GET /api/app/me` returned `401 unauthenticated` (`x-nf-request-id: 01MAFZ42SC884T4M2857SV0QAB`).
 
 ## Verification notes (Auth sign-up and rolling sessions)
 
