@@ -2,11 +2,12 @@ import { resolve } from 'node:path';
 import { NetlifyDB } from '@netlify/database-dev';
 import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { AUTH_INTENT_HEADER, FIRST_NAME_MAX_LENGTH } from '../../shared/auth.js';
 import { createDb, type AppDb } from '../db/client.js';
-import { appMeta, billingAccounts, rateLimit, statuses, user } from '../db/schema.js';
+import { appMeta, billingAccounts, rateLimit, session, statuses, user } from '../db/schema.js';
 import type { EmailMessage, EmailSender } from '../email/sender.js';
 import { createApp } from '../http/app.js';
-import { createAuth } from './auth.js';
+import { createAuth, SESSION_EXPIRES_IN } from './auth.js';
 
 const migrationsDir = resolve(process.cwd(), 'netlify/database/migrations');
 const TEST_SECRET = 'test-secret-with-at-least-32-characters-123456';
@@ -63,7 +64,7 @@ describe('Better Auth email OTP flow', () => {
     await db.delete(appMeta).where(eq(appMeta.key, 'signups'));
   });
 
-  it('completes OTP sign-in, sets session cookie, seeds defaults, and serves /api/app/me', async () => {
+  it('completes sign-up intent OTP flow, trims first name, seeds defaults, and serves /api/app/me', async () => {
     const { sender, messages, extractCode } = createCapturingSender();
     const app = createApp({
       db,
@@ -78,26 +79,28 @@ describe('Better Auth email OTP flow', () => {
         'content-type': 'application/json',
         origin: 'http://localhost',
         'x-nf-client-connection-ip': '198.51.100.1',
+        [AUTH_INTENT_HEADER]: 'sign-up',
       },
       body: JSON.stringify({ email, type: 'sign-in' }),
     });
 
     expect(sendRes.status).toBe(200);
     expect(messages).toHaveLength(1);
+    expect(messages[0]?.subject).toBe('Your Mahere sign-up code');
     const otp = extractCode();
 
-    const signInRes = await app.request('http://localhost/api/auth/sign-in/email-otp', {
+    const signUpRes = await app.request('http://localhost/api/auth/sign-in/email-otp', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         origin: 'http://localhost',
         'x-nf-client-connection-ip': '198.51.100.1',
       },
-      body: JSON.stringify({ email, otp }),
+      body: JSON.stringify({ email, otp, name: '  Ash  ' }),
     });
 
-    expect(signInRes.status).toBe(200);
-    const cookie = extractCookieHeader(signInRes);
+    expect(signUpRes.status).toBe(200);
+    const cookie = extractCookieHeader(signUpRes);
     expect(cookie).toContain('mahere.session_token=');
 
     const meRes = await app.request('http://localhost/api/app/me', {
@@ -109,6 +112,7 @@ describe('Better Auth email OTP flow', () => {
       plan: string;
     };
     expect(meBody.user.email).toBe(email);
+    expect(meBody.user.name).toBe('Ash');
     expect(meBody.plan).toBe('free');
 
     const seededStatuses = await db
@@ -138,6 +142,162 @@ describe('Better Auth email OTP flow', () => {
     expect(billingRows[0]?.plan).toBe('free');
   });
 
+  it('sends nothing and creates no user for unknown emails on sign-in intent or missing header', async () => {
+    const { sender, messages } = createCapturingSender();
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET, sender },
+    });
+
+    const signInIntentRes = await app.request(
+      'http://localhost/api/auth/email-otp/send-verification-otp',
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'http://localhost',
+          'x-nf-client-connection-ip': '198.51.100.11',
+          [AUTH_INTENT_HEADER]: 'sign-in',
+        },
+        body: JSON.stringify({ email: 'unknown-signin@example.com', type: 'sign-in' }),
+      },
+    );
+    expect(signInIntentRes.status).toBe(200);
+    expect(await signInIntentRes.json()).toEqual({ success: true });
+
+    const missingHeaderRes = await app.request(
+      'http://localhost/api/auth/email-otp/send-verification-otp',
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'http://localhost',
+          'x-nf-client-connection-ip': '198.51.100.12',
+        },
+        body: JSON.stringify({ email: 'unknown-noheader@example.com', type: 'sign-in' }),
+      },
+    );
+    expect(missingHeaderRes.status).toBe(200);
+    expect(await missingHeaderRes.json()).toEqual({ success: true });
+    expect(messages).toHaveLength(0);
+
+    expect(
+      await db.select().from(user).where(eq(user.email, 'unknown-signin@example.com')),
+    ).toHaveLength(0);
+    expect(
+      await db.select().from(user).where(eq(user.email, 'unknown-noheader@example.com')),
+    ).toHaveLength(0);
+  });
+
+  it('rejects unknown email OTP verification without a valid first name with 400 first_name_required', async () => {
+    const { sender, extractCode } = createCapturingSender();
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET, sender },
+    });
+
+    const cases: Array<{ email: string; ip: string; name?: string }> = [
+      { email: 'noname@example.com', ip: '198.51.100.21' },
+      { email: 'whitespace@example.com', ip: '198.51.100.22', name: '   ' },
+      {
+        email: 'toolong@example.com',
+        ip: '198.51.100.23',
+        name: 'a'.repeat(FIRST_NAME_MAX_LENGTH + 1),
+      },
+    ];
+
+    for (const testCase of cases) {
+      const sendRes = await app.request(
+        'http://localhost/api/auth/email-otp/send-verification-otp',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'http://localhost',
+            'x-nf-client-connection-ip': testCase.ip,
+            [AUTH_INTENT_HEADER]: 'sign-up',
+          },
+          body: JSON.stringify({ email: testCase.email, type: 'sign-in' }),
+        },
+      );
+      expect(sendRes.status).toBe(200);
+
+      const otp = extractCode();
+      const verifyBody =
+        testCase.name === undefined
+          ? { email: testCase.email, otp }
+          : { email: testCase.email, otp, name: testCase.name };
+
+      const verifyRes = await app.request('http://localhost/api/auth/sign-in/email-otp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'http://localhost',
+          'x-nf-client-connection-ip': testCase.ip,
+        },
+        body: JSON.stringify(verifyBody),
+      });
+
+      expect(verifyRes.status).toBe(400);
+      expect(await verifyRes.json()).toMatchObject({ code: 'first_name_required' });
+      expect(await db.select().from(user).where(eq(user.email, testCase.email))).toHaveLength(0);
+    }
+  });
+
+  it('sends existing-account copy on sign-up intent and preserves stored name on sign-in', async () => {
+    const { sender, messages, extractCode } = createCapturingSender();
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET, sender },
+    });
+
+    await db.insert(user).values({
+      id: 'existing-signup-intent-user',
+      name: 'Original',
+      email: 'existing-signup@example.com',
+      emailVerified: true,
+    });
+
+    const sendRes = await app.request('http://localhost/api/auth/email-otp/send-verification-otp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost',
+        'x-nf-client-connection-ip': '198.51.100.24',
+        [AUTH_INTENT_HEADER]: 'sign-up',
+      },
+      body: JSON.stringify({ email: 'existing-signup@example.com', type: 'sign-in' }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.subject).toBe('Your Mahere sign-in code');
+    expect(messages[0]?.text).toContain('You already have a Mahere account');
+
+    const verifyRes = await app.request('http://localhost/api/auth/sign-in/email-otp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost',
+        'x-nf-client-connection-ip': '198.51.100.24',
+      },
+      body: JSON.stringify({
+        email: 'existing-signup@example.com',
+        otp: extractCode(),
+        name: 'Different',
+      }),
+    });
+    expect(verifyRes.status).toBe(200);
+
+    const stored = await db
+      .select({ name: user.name })
+      .from(user)
+      .where(eq(user.email, 'existing-signup@example.com'));
+    expect(stored[0]?.name).toBe('Original');
+  });
+
   it('enforces closed sign-ups in production, allows allowlisted and existing users', async () => {
     const { sender, messages, extractCode } = createCapturingSender();
     const auth = createAuth({
@@ -160,12 +320,12 @@ describe('Better Auth email OTP flow', () => {
       'x-nf-client-connection-ip': '198.51.100.2',
     };
 
-    // 1. Non-allowlisted new email: sendVerificationOTP silently skips delivery
+    // 1. Non-allowlisted new email with sign-up intent: sendVerificationOTP silently skips delivery
     const blockedSend = await app.request(
       'https://mahere-prod.netlify.app/api/auth/email-otp/send-verification-otp',
       {
         method: 'POST',
-        headers: prodHeaders,
+        headers: { ...prodHeaders, [AUTH_INTENT_HEADER]: 'sign-up' },
         body: JSON.stringify({ email: 'stranger@example.com', type: 'sign-in' }),
       },
     );
@@ -182,7 +342,11 @@ describe('Better Auth email OTP flow', () => {
       {
         method: 'POST',
         headers: prodHeaders,
-        body: JSON.stringify({ email: 'stranger@example.com', otp: generatedOtp }),
+        body: JSON.stringify({
+          email: 'stranger@example.com',
+          otp: generatedOtp,
+          name: 'Stranger',
+        }),
       },
     );
     expect(blockedSignIn.status).toBe(403);
@@ -194,12 +358,16 @@ describe('Better Auth email OTP flow', () => {
       .where(eq(user.email, 'stranger@example.com'));
     expect(strangerUsers).toHaveLength(0);
 
-    // 2. Allowlisted email succeeds
+    // 2. Allowlisted email succeeds with sign-up intent + first name
     const allowedSend = await app.request(
       'https://mahere-prod.netlify.app/api/auth/email-otp/send-verification-otp',
       {
         method: 'POST',
-        headers: { ...prodHeaders, 'x-nf-client-connection-ip': '198.51.100.3' },
+        headers: {
+          ...prodHeaders,
+          'x-nf-client-connection-ip': '198.51.100.3',
+          [AUTH_INTENT_HEADER]: 'sign-up',
+        },
         body: JSON.stringify({ email: 'allowed@example.com', type: 'sign-in' }),
       },
     );
@@ -211,12 +379,12 @@ describe('Better Auth email OTP flow', () => {
       {
         method: 'POST',
         headers: { ...prodHeaders, 'x-nf-client-connection-ip': '198.51.100.3' },
-        body: JSON.stringify({ email: 'allowed@example.com', otp: extractCode() }),
+        body: JSON.stringify({ email: 'allowed@example.com', otp: extractCode(), name: 'Allowed' }),
       },
     );
     expect(allowedSignIn.status).toBe(200);
 
-    // 3. Existing non-allowlisted user can still sign in
+    // 3. Existing non-allowlisted user can still sign in with sign-in intent
     await db.insert(user).values({
       id: 'existing-prod-user',
       name: 'Existing',
@@ -227,12 +395,17 @@ describe('Better Auth email OTP flow', () => {
       'https://mahere-prod.netlify.app/api/auth/email-otp/send-verification-otp',
       {
         method: 'POST',
-        headers: { ...prodHeaders, 'x-nf-client-connection-ip': '198.51.100.4' },
+        headers: {
+          ...prodHeaders,
+          'x-nf-client-connection-ip': '198.51.100.4',
+          [AUTH_INTENT_HEADER]: 'sign-in',
+        },
         body: JSON.stringify({ email: 'existing@example.com', type: 'sign-in' }),
       },
     );
     expect(existingSend.status).toBe(200);
     expect(messages).toHaveLength(2);
+    expect(messages[1]?.subject).toBe('Your Mahere sign-in code');
 
     const existingSignIn = await app.request(
       'https://mahere-prod.netlify.app/api/auth/sign-in/email-otp',
@@ -263,6 +436,7 @@ describe('Better Auth email OTP flow', () => {
           'content-type': 'application/json',
           origin: 'http://localhost',
           'x-nf-client-connection-ip': '198.51.100.5',
+          [AUTH_INTENT_HEADER]: 'sign-up',
         },
         body: JSON.stringify({ email: 'closed-dev@example.com', type: 'sign-in' }),
       },
@@ -291,6 +465,7 @@ describe('Better Auth email OTP flow', () => {
           host: 'mahere-prod.netlify.app',
           origin: 'https://mahere-prod.netlify.app',
           'x-nf-client-connection-ip': '198.51.100.6',
+          [AUTH_INTENT_HEADER]: 'sign-up',
         },
         body: JSON.stringify({ email: 'open-prod@example.com', type: 'sign-in' }),
       },
@@ -308,10 +483,101 @@ describe('Better Auth email OTP flow', () => {
           origin: 'https://mahere-prod.netlify.app',
           'x-nf-client-connection-ip': '198.51.100.6',
         },
-        body: JSON.stringify({ email: 'open-prod@example.com', otp: prodCapture.extractCode() }),
+        body: JSON.stringify({
+          email: 'open-prod@example.com',
+          otp: prodCapture.extractCode(),
+          name: 'Open',
+        }),
       },
     );
     expect(openProdSignIn.status).toBe(200);
+  });
+
+  it('issues 30-day rolling sessions with cookie cache and extends only after updateAge', async () => {
+    const { sender, extractCode } = createCapturingSender();
+    const app = createApp({
+      db,
+      env: 'development',
+      auth: { secret: TEST_SECRET, sender },
+    });
+
+    const email = 'rolling@example.com';
+    await app.request('http://localhost/api/auth/email-otp/send-verification-otp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost',
+        'x-nf-client-connection-ip': '198.51.100.30',
+        [AUTH_INTENT_HEADER]: 'sign-up',
+      },
+      body: JSON.stringify({ email, type: 'sign-in' }),
+    });
+
+    const signUpRes = await app.request('http://localhost/api/auth/sign-in/email-otp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost',
+        'x-nf-client-connection-ip': '198.51.100.30',
+      },
+      body: JSON.stringify({ email, otp: extractCode(), name: 'Rolling' }),
+    });
+    expect(signUpRes.status).toBe(200);
+
+    const setCookies = signUpRes.headers.getSetCookie();
+    expect(setCookies.some((c) => c.startsWith('mahere.session_token='))).toBe(true);
+    expect(setCookies.some((c) => c.startsWith('mahere.session_data='))).toBe(true);
+    const cookie = extractCookieHeader(signUpRes);
+
+    const getSessionRes = await app.request(
+      'http://localhost/api/auth/get-session?disableCookieCache=true',
+      { headers: { cookie } },
+    );
+    expect(getSessionRes.status).toBe(200);
+    const sessionBody = (await getSessionRes.json()) as {
+      session: { id: string; expiresAt: string };
+    };
+    const initialExpiresAt = new Date(sessionBody.session.expiresAt).getTime();
+    const expected30d = Date.now() + SESSION_EXPIRES_IN * 1000;
+    expect(Math.abs(initialExpiresAt - expected30d)).toBeLessThan(60_000);
+
+    // A session less than 1 day old is not rewritten
+    const freshCheckRes = await app.request(
+      'http://localhost/api/auth/get-session?disableCookieCache=true',
+      { headers: { cookie } },
+    );
+    expect(freshCheckRes.status).toBe(200);
+    const freshRows = await db
+      .select({ expiresAt: session.expiresAt })
+      .from(session)
+      .where(eq(session.id, sessionBody.session.id));
+    expect(freshRows[0]?.expiresAt.getTime()).toBe(initialExpiresAt);
+
+    // Backdate updatedAt and expiresAt by > 1 day so rolling refresh triggers
+    const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
+    const backdatedUpdatedAt = new Date(Date.now() - twoDaysMs);
+    const backdatedExpiresAt = new Date(initialExpiresAt - twoDaysMs);
+    await db
+      .update(session)
+      .set({ updatedAt: backdatedUpdatedAt, expiresAt: backdatedExpiresAt })
+      .where(eq(session.id, sessionBody.session.id));
+
+    const refreshedRes = await app.request(
+      'http://localhost/api/auth/get-session?disableCookieCache=true',
+      { headers: { cookie } },
+    );
+    expect(refreshedRes.status).toBe(200);
+    const refreshedCookies = refreshedRes.headers.getSetCookie();
+    expect(refreshedCookies.some((c) => c.startsWith('mahere.session_token='))).toBe(true);
+
+    const refreshedBody = (await refreshedRes.json()) as {
+      session: { expiresAt: string };
+    };
+    const extendedExpiresAt = new Date(refreshedBody.session.expiresAt).getTime();
+    expect(extendedExpiresAt).toBeGreaterThan(backdatedExpiresAt.getTime());
+    expect(Math.abs(extendedExpiresAt - (Date.now() + SESSION_EXPIRES_IN * 1000))).toBeLessThan(
+      60_000,
+    );
   });
 
   it('rate-limits the 4th OTP send within 60 seconds with 429', async () => {
@@ -354,6 +620,7 @@ describe('Better Auth email OTP flow', () => {
         'content-type': 'application/json',
         origin: 'http://localhost',
         'x-nf-client-connection-ip': '198.51.100.8',
+        [AUTH_INTENT_HEADER]: 'sign-up',
       },
       body: JSON.stringify({ email, type: 'sign-in' }),
     });

@@ -67,16 +67,22 @@ describe('web PostHog observability', () => {
     expect(factory).toHaveBeenCalledWith('phc_123', buildPosthogConfig());
   });
 
-  it('pauses session recording on /sign-in and resumes on other routes', () => {
+  it('pauses session recording on /sign-in and /sign-up and resumes on other routes', () => {
     expect(RECORDING_PAUSED_ROUTES).toContain('/sign-in');
+    expect(RECORDING_PAUSED_ROUTES).toContain('/sign-up');
     expect(isRecordingPausedRoute('/sign-in')).toBe(true);
     expect(isRecordingPausedRoute('/sign-in/verify')).toBe(true);
+    expect(isRecordingPausedRoute('/sign-up')).toBe(true);
+    expect(isRecordingPausedRoute('/sign-up/verify')).toBe(true);
     expect(isRecordingPausedRoute('/app')).toBe(false);
     expect(isRecordingPausedRoute('/')).toBe(false);
 
     syncRecordingForRoute('/sign-in');
     expect(posthog.stopSessionRecording).toHaveBeenCalledTimes(1);
     expect(posthog.startSessionRecording).not.toHaveBeenCalled();
+
+    syncRecordingForRoute('/sign-up');
+    expect(posthog.stopSessionRecording).toHaveBeenCalledTimes(2);
 
     syncRecordingForRoute('/app');
     expect(posthog.startSessionRecording).toHaveBeenCalledTimes(1);

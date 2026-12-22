@@ -1,8 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { AUTH_INTENT_HEADER, FIRST_NAME_MAX_LENGTH, type AuthIntent } from '../../shared/auth.js';
 import type { AppDb } from '../db/client.js';
 import { appMeta } from '../db/schema.js';
 import { DomainError } from '../errors.js';
+
+export { AUTH_INTENT_HEADER, FIRST_NAME_MAX_LENGTH, type AuthIntent };
 
 export type SignupMode = 'open' | 'closed';
 
@@ -14,6 +17,23 @@ export interface SignupGateOptions {
 const signupPolicySchema = z.object({
   mode: z.enum(['open', 'closed']),
 });
+
+const firstNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(FIRST_NAME_MAX_LENGTH)
+  .refine((value) => !/\p{Cc}/u.test(value), {
+    message: 'First name must not contain control characters',
+  });
+
+export const parseAuthIntent = (value: string | null | undefined): AuthIntent =>
+  value?.trim().toLowerCase() === 'sign-up' ? 'sign-up' : 'sign-in';
+
+export const normalizeFirstName = (raw: unknown): string | null => {
+  const parsed = firstNameSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+};
 
 export const parseSignupAllowlist = (raw?: string): Set<string> => {
   if (!raw) {

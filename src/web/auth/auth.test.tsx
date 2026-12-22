@@ -4,7 +4,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { posthog } from 'posthog-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AUTH_INTENT_HEADER, FIRST_NAME_MAX_LENGTH } from '../../shared/auth.js';
 import { App } from '../App.js';
+import { formatAuthError, getSafeRedirect } from './errors.js';
 
 vi.mock('posthog-js', () => ({
   posthog: {
@@ -60,9 +62,29 @@ const getUrl = (input: RequestInfo | URL): string => {
   return input.url;
 };
 
+const getHeader = (init: RequestInit | undefined, name: string): string | null =>
+  new Headers(init?.headers).get(name);
+
 describe('Auth web flows', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('formats auth errors including first_name_required and sanitizes redirect paths', () => {
+    expect(formatAuthError({ code: 'first_name_required' })).toBe(
+      'Please enter your first name to create an account.',
+    );
+    expect(formatAuthError({ status: 429 })).toMatch(/too many requests/i);
+    expect(formatAuthError({ code: 'signups_closed' })).toMatch(/sign-ups are currently closed/i);
+    expect(formatAuthError({ code: 'TOO_MANY_ATTEMPTS' })).toMatch(/too many invalid attempts/i);
+    expect(formatAuthError({ code: 'OTP_EXPIRED' })).toMatch(/invalid or expired/i);
+    expect(formatAuthError({ message: 'Custom error' })).toBe('Custom error');
+    expect(formatAuthError({})).toBe('Something went wrong. Please try again.');
+
+    expect(getSafeRedirect('/app')).toBe('/app');
+    expect(getSafeRedirect('//evil.example.com')).toBe('/app');
+    expect(getSafeRedirect('https://evil.example.com')).toBe('/app');
+    expect(getSafeRedirect(undefined)).toBe('/app');
   });
 
   it('redirects /app to /sign-in?redirect=/app when unauthenticated', async () => {
@@ -85,13 +107,40 @@ describe('Auth web flows', () => {
     expect(history.location.search).toBe('?redirect=%2Fapp');
   });
 
-  it('completes the two-step sign-in flow, shows email and plan on /app, and signs out to /', async () => {
-    let signedIn = false;
+  it('redirects from _authed to /sign-in when useSession resolves to null after beforeLoad', async () => {
+    let getSessionCalls = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
         const url = getUrl(input);
+        if (url.includes('/api/auth/get-session')) {
+          getSessionCalls += 1;
+          return Promise.resolve(jsonResponse(getSessionCalls === 1 ? mockSessionPayload : null));
+        }
+        if (url.includes('/api/app/me')) {
+          return Promise.resolve(jsonResponse({ error: { code: 'unauthenticated' } }, 401));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const history = createMemoryHistory({ initialEntries: ['/app'] });
+    render(<App history={history} queryClient={createTestQueryClient()} />);
+
+    expect(await screen.findByRole('heading', { name: 'Sign in to Mahere' })).toBeInTheDocument();
+    expect(history.location.pathname).toBe('/sign-in');
+    expect(history.location.search).toBe('?redirect=%2Fapp');
+  });
+
+  it('completes the two-step sign-in flow with sign-in intent, generic copy, sign-up link, and sign-out to /', async () => {
+    let signedIn = false;
+    let capturedIntent: string | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = getUrl(input);
         if (url.includes('/api/auth/email-otp/send-verification-otp')) {
+          capturedIntent = getHeader(init, AUTH_INTENT_HEADER);
           return Promise.resolve(jsonResponse({ success: true }, 200));
         }
         if (url.includes('/api/auth/sign-in/email-otp')) {
@@ -129,11 +178,21 @@ describe('Auth web flows', () => {
     const history = createMemoryHistory({ initialEntries: ['/sign-in?redirect=/app'] });
     render(<App history={history} queryClient={createTestQueryClient()} />);
 
-    const emailInput = await screen.findByLabelText(/email address/i);
+    const signUpLink = await screen.findByRole('link', { name: /create an account/i });
+    expect(signUpLink).toHaveAttribute('href', '/sign-up?redirect=%2Fapp');
+
+    const emailInput = screen.getByLabelText(/email address/i);
     await user.type(emailInput, 'ash@example.com');
     await user.click(screen.getByRole('button', { name: /send sign-in code/i }));
 
-    const codeInput = await screen.findByLabelText(/one-time code/i);
+    expect(capturedIntent).toBe('sign-in');
+    expect(
+      await screen.findByText(
+        "If an account exists for ash@example.com, we've sent a 6-digit code.",
+      ),
+    ).toBeInTheDocument();
+
+    const codeInput = screen.getByLabelText(/one-time code/i);
     expect(codeInput).toHaveAttribute('autocomplete', 'one-time-code');
     expect(codeInput).toHaveAttribute('inputmode', 'numeric');
 
@@ -170,6 +229,108 @@ describe('Auth web flows', () => {
       'href',
       '/sign-in',
     );
+    expect(screen.getByRole('link', { name: 'Sign up' })).toHaveAttribute('href', '/sign-up');
+  });
+
+  it('completes the /sign-up flow with first name, sign-up intent header, and sign-in link', async () => {
+    let signedIn = false;
+    let capturedIntent: string | null = null;
+    let capturedVerifyBody: Record<string, unknown> | null = null;
+    let sendCount = 0;
+    let verifyCount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = getUrl(input);
+        if (url.includes('/api/auth/email-otp/send-verification-otp')) {
+          capturedIntent = getHeader(init, AUTH_INTENT_HEADER);
+          sendCount += 1;
+          if (sendCount === 1) {
+            return Promise.resolve(
+              jsonResponse({ code: 'TOO_MANY_REQUESTS', message: 'Rate limited' }, 429),
+            );
+          }
+          return Promise.resolve(jsonResponse({ success: true }, 200));
+        }
+        if (url.includes('/api/auth/sign-in/email-otp')) {
+          capturedVerifyBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+          verifyCount += 1;
+          if (verifyCount === 1) {
+            return Promise.resolve(
+              jsonResponse({ code: 'first_name_required', message: 'Missing name' }, 400),
+            );
+          }
+          signedIn = true;
+          return Promise.resolve(
+            jsonResponse({ token: 'tok-1', user: mockSessionPayload.user }, 200),
+          );
+        }
+        if (url.includes('/api/auth/get-session')) {
+          return Promise.resolve(jsonResponse(signedIn ? mockSessionPayload : null, 200));
+        }
+        if (url.includes('/api/app/me')) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                user: { id: 'user-1', email: 'ash@example.com', name: 'Ash' },
+                plan: 'free',
+              },
+              200,
+            ),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const user = userEvent.setup();
+    const history = createMemoryHistory({ initialEntries: ['/sign-up?redirect=/app'] });
+    render(<App history={history} queryClient={createTestQueryClient()} />);
+
+    const signInLink = await screen.findByRole('link', { name: /^sign in$/i });
+    expect(signInLink).toHaveAttribute('href', '/sign-in?redirect=%2Fapp');
+
+    const firstNameInput = screen.getByLabelText(/first name/i);
+    expect(firstNameInput).toHaveAttribute('autocomplete', 'given-name');
+    expect(firstNameInput).toHaveAttribute('maxlength', String(FIRST_NAME_MAX_LENGTH));
+
+    const emailInput = screen.getByLabelText(/email address/i);
+    await user.type(firstNameInput, '  Ash  ');
+    await user.type(emailInput, 'ash@example.com');
+
+    // First send returns 429
+    await user.click(screen.getByRole('button', { name: /send sign-up code/i }));
+    expect(capturedIntent).toBe('sign-up');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i);
+
+    // Second send succeeds
+    await user.click(screen.getByRole('button', { name: /send sign-up code/i }));
+    await screen.findByLabelText(/one-time code/i);
+
+    // Change details goes back to step 1 and preserves inputs
+    await user.click(screen.getByRole('button', { name: /change details/i }));
+    expect(await screen.findByLabelText(/first name/i)).toHaveValue('  Ash  ');
+
+    // Send again and verify
+    await user.click(screen.getByRole('button', { name: /send sign-up code/i }));
+    const codeInputAgain = await screen.findByLabelText(/one-time code/i);
+    await user.type(codeInputAgain, '123456');
+
+    // First verify returns first_name_required
+    await user.click(screen.getByRole('button', { name: /verify and create account/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /please enter your first name to create an account/i,
+    );
+
+    // Second verify succeeds and sends trimmed name
+    await user.click(screen.getByRole('button', { name: /verify and create account/i }));
+    expect(capturedVerifyBody).toEqual({
+      email: 'ash@example.com',
+      otp: '123456',
+      name: 'Ash',
+    });
+    expect(await screen.findByText('Signed in as ash@example.com · free')).toBeInTheDocument();
   });
 
   it('displays readable errors for signups_closed, invalid code, TOO_MANY_ATTEMPTS, and 429', async () => {

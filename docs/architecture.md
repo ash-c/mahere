@@ -118,10 +118,11 @@ Only the directories used by the foundation scaffold exist initially; later plan
 
 ## Roadmap
 
-1. **Auth (done):** Better Auth + email OTP, sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
+1. **Auth (done):** Better Auth + email OTP with separate sign-up (first name only) and sign-in flows, 30-day rolling sessions (refreshed daily, 5-min signed cookie cache), sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
 2. **Observability (done on dev; prod project deferred):** PostHog dev project, `/ingest` proxy, browser init + masking + error boundary + opt-out toggle, `posthog-node` in `onError`, source maps.
 3. **Core (plans 04–07):** Projects, statuses (live inheritance, copy-on-write, reassign), items, entitlements enforcement, board UI, Playwright + axe (`04-core-db`, `05-core-api`, `06-core-ui`, `07-core-e2e`).
 4. **Public API + MCP:** Operation registry, `/api/v1`, API keys, rate limits, OpenAPI, `/mcp`, parity tests.
 5. **Billing:** Polar plugin, checkout/portal, webhook sync, grace period and read-only overflow locking, billing UI.
 6. **Webhooks:** Private management API/UI, `item_events` fan-out, signed delivery, retries, SSRF guards.
 7. **Support + launch hardening:** Featurebase widget, `support_reports` + form, Personal plan, custom domain, CSP/security headers, privacy policy/terms.
+8. **Passkeys (future):** add WebAuthn passkeys through Better Auth's passkey plugin as a phishing-resistant, faster sign-in method alongside email OTP. OTP stays the fallback and handles account recovery. Planned separately, after launch hardening.

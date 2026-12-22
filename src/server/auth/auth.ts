@@ -7,7 +7,13 @@ import * as schema from '../db/schema.js';
 import type { EmailSender } from '../email/sender.js';
 import { DomainError } from '../errors.js';
 import { ensureAccountDefaults, userExistsByEmail } from '../services/account-defaults.js';
-import { assertSignupAllowed, isSignupAllowed } from '../services/signups.js';
+import {
+  assertSignupAllowed,
+  AUTH_INTENT_HEADER,
+  isSignupAllowed,
+  normalizeFirstName,
+  parseAuthIntent,
+} from '../services/signups.js';
 
 export const ALLOWED_HOSTS = [
   'mahere-dev.netlify.app',
@@ -16,6 +22,10 @@ export const ALLOWED_HOSTS = [
   'localhost:*',
   'localhost',
 ] as const;
+
+export const SESSION_EXPIRES_IN = 60 * 60 * 24 * 30;
+export const SESSION_UPDATE_AGE = 60 * 60 * 24;
+export const SESSION_COOKIE_CACHE_MAX_AGE = 60 * 5;
 
 export interface CreateAuthOptions {
   db: AppDb;
@@ -37,6 +47,14 @@ export const createAuth = ({ db, env, secret, sender, allowlist }: CreateAuthOpt
       provider: 'pg',
       schema,
     }),
+    session: {
+      expiresIn: SESSION_EXPIRES_IN,
+      updateAge: SESSION_UPDATE_AGE,
+      cookieCache: {
+        enabled: true,
+        maxAge: SESSION_COOKIE_CACHE_MAX_AGE,
+      },
+    },
     advanced: {
       cookiePrefix: 'mahere',
       ipAddress: {
@@ -57,17 +75,37 @@ export const createAuth = ({ db, env, secret, sender, allowlist }: CreateAuthOpt
         expiresIn: 300,
         allowedAttempts: 3,
         storeOTP: 'hashed',
-        async sendVerificationOTP({ email, otp, type }) {
+        async sendVerificationOTP({ email, otp, type }, ctx) {
           if (type !== 'sign-in') {
             return;
           }
 
+          const intent = parseAuthIntent(ctx?.headers?.get(AUTH_INTENT_HEADER));
           const exists = await userExistsByEmail(db, email);
+
           if (!exists) {
+            if (intent !== 'sign-up') {
+              return;
+            }
             const allowed = await isSignupAllowed(db, email, { env, allowlist });
             if (!allowed) {
               return;
             }
+            await sender.send({
+              to: email,
+              subject: 'Your Mahere sign-up code',
+              text: `Your Mahere sign-up code is ${otp}. It expires in 5 minutes.`,
+            });
+            return;
+          }
+
+          if (intent === 'sign-up') {
+            await sender.send({
+              to: email,
+              subject: 'Your Mahere sign-in code',
+              text: `You already have a Mahere account, use this code to sign in: ${otp}. It expires in 5 minutes.`,
+            });
+            return;
           }
 
           await sender.send({
@@ -93,7 +131,14 @@ export const createAuth = ({ db, env, secret, sender, allowlist }: CreateAuthOpt
               }
               throw err;
             }
-            return { data: userData };
+            const normalizedName = normalizeFirstName(userData.name);
+            if (!normalizedName) {
+              throw new APIError('BAD_REQUEST', {
+                code: 'first_name_required',
+                message: 'Please enter your first name to create an account.',
+              });
+            }
+            return { data: { ...userData, name: normalizedName } };
           },
           after: async (createdUser) => {
             await ensureAccountDefaults(db, createdUser.id);
