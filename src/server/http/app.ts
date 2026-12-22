@@ -1,5 +1,6 @@
 import { count } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { routePath } from 'hono/route';
 import { createAuth, type Auth } from '../auth/auth.js';
 import type { AppDb } from '../db/client.js';
 import { appMeta } from '../db/schema.js';
@@ -81,7 +82,7 @@ export const createApp = ({ db, env, auth, observability }: CreateAppOptions) =>
     const reporter = resolveReporter();
     const requestId = c.req.header('x-nf-request-id');
     const properties: Record<string, unknown> = {
-      route: c.req.routePath,
+      route: routePath(c),
       method: c.req.method,
       env: resolveEnv(),
       ...(requestId ? { requestId } : {}),

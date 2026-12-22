@@ -50,7 +50,7 @@ Use Node 24 and npm with the committed `package-lock.json`.
 - Never send task content, user emails, or secrets to PostHog.
 - Browser session replay must keep all inputs and text masked (`maskAllInputs: true`, `maskTextSelector: "*"`) and remain disabled on auth and billing routes.
 - Server error reporting in Hono `onError` reports only 5xx and unexpected throws; expected 4xx domain errors are never sent to PostHog.
-- Because Netlify Functions v2 `Context` and `hono/netlify` do not expose `waitUntil`, flush PostHog events with `await posthog.flush()` before returning a response.
+- Because Netlify Functions v2 `Context` and `@hono/netlify` do not expose `waitUntil`, flush PostHog events with `await posthog.flush()` before returning a response.
 - PostHog config lives in `src/web/observability/posthog.ts` and `src/server/observability/posthog.ts`.
 - The opt-out is per-browser via `posthog.opt_out_capturing()`.
 - Replay route exclusions live in one exported list (`RECORDING_PAUSED_ROUTES`) in `src/web/observability/posthog.ts`.

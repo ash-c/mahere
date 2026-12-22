@@ -26,3 +26,4 @@ Build the frontend as a Vite + React 19 SPA using TanStack Router (file-based) a
 - Frontend and backend share TypeScript types and Zod schemas in `src/shared/` while keeping separate DOM (`tsconfig.web.json`) and Node (`tsconfig.server.json`) compilation targets.
 - Hono gives a single `app.onError` hook for uniform JSON errors and server observability, and `app.request()` makes API integration tests fast without binding a port.
 - `hono/netlify` works with Functions v2 and `config.path`, though neither it nor `@netlify/functions` exposes `context.waitUntil`, so background flushes (such as PostHog) must `await` before responding.
+- Note (2026-12-22): with Hono 5 (`hono@5.0.3`), the Netlify adapter moved from `hono/netlify` to `@hono/netlify` (`@hono/netlify@1.0.2`), keeping the same `handle(app)` and `config.path` behaviour.
