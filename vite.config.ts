@@ -9,6 +9,7 @@ const posthogPlugin =
     ? posthog({
         personalApiKey: process.env.POSTHOG_API_KEY,
         projectId: process.env.POSTHOG_PROJECT_ID,
+        // failOnError defaults to true: a failed upload fails the build.
         sourcemaps: {
           enabled: true,
           releaseName: 'mahere',

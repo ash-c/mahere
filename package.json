@@ -43,7 +43,7 @@
     "@netlify/database-dev": "1.0.2",
     "@netlify/functions": "7.0.0",
     "@netlify/vite-plugin": "3.2.0",
-    "@posthog/rollup-plugin": "1.8.1",
+    "@posthog/rollup-plugin": "2.0.0",
     "@tanstack/router-plugin": "1.170.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
