@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)); plan [05-core-api](plans/05-core-api.md) is in progress as 5 sequential PRs (PR 1 of 5: `core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md) (explicit `/sign-up` + `/sign-in` and 30-day rolling sessions) implemented on `auth/signup-sessions`. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-25.
+Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)); plan [05-core-api](plans/05-core-api.md) is in progress as 5 sequential PRs (PR 1 of 5: `core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md) (explicit `/sign-up` + `/sign-in` and 30-day rolling sessions) implemented on `auth/signup-sessions`. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-28.
 
 ## Done
 
@@ -94,7 +94,8 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 
 - **Local checks (2026-12-25):** `npm ci` and `npm run check` passed, and the build without PostHog credentials emitted no `.map` files. The lockfile resolves `@posthog/plugin-utils@3.0.0` (published `2026-12-17`) and `hog@1.3.3` (published `2026-12-16`); `hog@1.3.4` was skipped under the 7-day rule.
 - **Failed upload (2026-12-25):** a local build with an invalid `POSTHOG_API_KEY` exited 1 on PostHog's `401` and left no `.map` files in `dist/`.
-- **Successful upload:** not verified yet. Confirm on the first `mahere-dev` production deploy after merge that PostHog shows a symbol set for `mahere@<COMMIT_REF>`.
+- **Successful upload (2026-12-28):** after [ash-c/mahere#20](https://github.com/ash-c/mahere/pull/20) deployed to `mahere-dev`, Ash confirmed in PostHog that the release `mahere@836500dfe702199c17c4c90f62fedd9b7ca358f0` and the main bundle's symbol set (`7f6f4636-2976-509a-b989-08442d3bcfb6`) exist. In v2's default `event` release mode the release is attached to each captured error, not to the symbol set, so check the two separately.
+- **Readable stack trace:** not verified yet. Confirm on the next browser error captured from `mahere-dev`.
 
 ## Verification notes (`@netlify/functions` 7)
 
