@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { AppDb } from '../db/client.js';
 import type { DbExecutor } from '../db/executor.js';
 import { billingAccounts, statuses, user } from '../db/schema.js';
@@ -13,25 +13,33 @@ export const DEFAULT_ACCOUNT_STATUSES = [
 
 export const ensureAccountDefaults = async (db: DbExecutor, userId: string): Promise<void> => {
   await db
-    .insert(statuses)
-    .values(
-      DEFAULT_ACCOUNT_STATUSES.map((status) => ({
-        userId,
-        projectId: null,
-        key: status.key,
-        name: status.name,
-        category: status.category,
-        position: status.position,
-      })),
-    )
-    .onConflictDoNothing();
-
-  await db
     .insert(billingAccounts)
     .values({
       userId,
     })
     .onConflictDoNothing();
+
+  const existingTemplate = await db
+    .select({ id: statuses.id })
+    .from(statuses)
+    .where(and(eq(statuses.userId, userId), isNull(statuses.projectId)))
+    .limit(1);
+
+  if (existingTemplate.length === 0) {
+    await db
+      .insert(statuses)
+      .values(
+        DEFAULT_ACCOUNT_STATUSES.map((status) => ({
+          userId,
+          projectId: null,
+          key: status.key,
+          name: status.name,
+          category: status.category,
+          position: status.position,
+        })),
+      )
+      .onConflictDoNothing();
+  }
 };
 
 export const getAccountPlan = async (db: DbExecutor, userId: string): Promise<'free' | 'pro'> => {

@@ -12,7 +12,7 @@ import {
   type MoveItemInput,
   type UpdateItemInput,
 } from '../../shared/items.js';
-import type { ItemStatus, StatusCategory } from '../../shared/statuses.js';
+import type { ItemStatus } from '../../shared/statuses.js';
 import type { AppDb } from '../db/client.js';
 import type { DbExecutor } from '../db/executor.js';
 import { items, projects, statuses } from '../db/schema.js';
@@ -20,7 +20,12 @@ import { DomainError } from '../errors.js';
 import { appendEvent } from './events.js';
 import { parseItemIdentifier, parseProjectIdentifier, UUID_RE } from './identifiers.js';
 import { getProject, type ProjectRow } from './projects.js';
-import { resolveStatuses, resolveStatusTarget, type StatusRow } from './statuses.js';
+import {
+  nextCompletedAt,
+  resolveStatuses,
+  resolveStatusTarget,
+  type StatusRow,
+} from './statuses.js';
 
 export type ItemRow = typeof items.$inferSelect;
 
@@ -74,21 +79,6 @@ export const serializeItem = ({ item, projectKey, status }: ItemRecord): Item =>
 const generateKeyAfter = (lastRank: string | null): string => generateKeyBetween(lastRank, null);
 
 const escapeLikePattern = (value: string): string => value.replace(/[\\%_]/g, '\\$&');
-
-const nextCompletedAt = (
-  currentCategory: StatusCategory,
-  targetCategory: StatusCategory,
-  existingCompletedAt: Date | null,
-  now: Date,
-): Date | null => {
-  if (targetCategory === 'done' && currentCategory !== 'done') {
-    return now;
-  }
-  if (targetCategory !== 'done' && currentCategory === 'done') {
-    return null;
-  }
-  return existingCompletedAt;
-};
 
 const findLastRankInColumn = async (
   tx: DbExecutor,

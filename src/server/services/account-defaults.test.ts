@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { NetlifyDB } from '@netlify/database-dev';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, type AppDb } from '../db/client.js';
 import { billingAccounts, statuses, user } from '../db/schema.js';
@@ -83,5 +83,32 @@ describe('account-defaults service', () => {
     expect(await getAccountPlan(db, 'missing-user')).toBe('free');
     expect(await userExistsByEmail(db, 'IDEMPOTENT@example.com')).toBe(true);
     expect(await userExistsByEmail(db, 'nobody@example.com')).toBe(false);
+  });
+
+  it('does not resurrect deleted default template statuses once template rows exist', async () => {
+    const userId = 'user-no-resurrect';
+    await db.insert(user).values({
+      id: userId,
+      name: 'Test User',
+      email: 'no-resurrect@example.com',
+      emailVerified: true,
+    });
+
+    await ensureAccountDefaults(db, userId);
+    await db
+      .delete(statuses)
+      .where(
+        and(eq(statuses.userId, userId), isNull(statuses.projectId), eq(statuses.key, 'backlog')),
+      );
+
+    await ensureAccountDefaults(db, userId);
+
+    const remaining = await db
+      .select({ key: statuses.key })
+      .from(statuses)
+      .where(and(eq(statuses.userId, userId), isNull(statuses.projectId)))
+      .orderBy(asc(statuses.position));
+
+    expect(remaining.map((r) => r.key)).toEqual(['todo', 'in_progress', 'done', 'cancelled']);
   });
 });
