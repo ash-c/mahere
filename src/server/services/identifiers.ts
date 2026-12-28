@@ -1,10 +1,10 @@
 import { PROJECT_KEY_RE } from '../../shared/projects.js';
+import { STATUS_KEY_RE } from '../../shared/statuses.js';
 import { DomainError } from '../errors.js';
 
-export { PROJECT_KEY_RE };
+export { PROJECT_KEY_RE, STATUS_KEY_RE };
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const ITEM_REF_RE = /^([A-Za-z][A-Za-z0-9]{1,9})-([1-9]\d*)$/;
-export const STATUS_KEY_RE = /^[a-z][a-z0-9_]{0,31}$/;
 
 const MAX_PG_INT = 2_147_483_647;
 
