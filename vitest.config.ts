@@ -37,6 +37,7 @@ export default defineConfig({
         'src/web/routeTree.gen.ts',
         'src/**/*.d.ts',
         'src/**/*.test.{ts,tsx}',
+        'src/server/testing/**',
         'src/web/testing/**',
       ],
       thresholds: {
