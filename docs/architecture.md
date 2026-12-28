@@ -4,32 +4,40 @@ Mahere is a public SaaS task tracker for solo developers. Each account is isolat
 
 ## Surfaces
 
-| Surface              | Path                                          | Auth                                                                              | Contents                                                                                                                                                     |
-| -------------------- | --------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Web UI (SPA)         | `/*`                                          | Session cookie                                                                    | Static Vite + React 19 SPA on Netlify CDN with SPA fallback. Calls both the public and private APIs.                                                         |
-| Public API           | `/api/v1/*`                                   | `Authorization: Bearer mahere_...` API key or session cookie                      | Projects, project statuses, items. Nothing else.                                                                                                             |
-| Private app API      | `/api/app/*`                                  | Session cookie only; API keys rejected (401); same-origin/CSRF check on mutations | Account/profile, account status template, API keys, webhooks + delivery logs, billing (checkout, portal, entitlements and usage), support reports, settings. |
-| Auth                 | `/api/auth/*`                                 | n/a                                                                               | Better Auth handler, including the Polar plugin's signature-verified webhook receiver.                                                                       |
-| Health               | `/api/health`                                 | none                                                                              | Liveness and database connectivity check.                                                                                                                    |
-| MCP                  | `/mcp` (POST only, stateless Streamable HTTP) | Bearer API key (Better Auth MCP/OAuth 2.1 later)                                  | Exactly the public API operations exposed as MCP tools.                                                                                                      |
-| Webhook delivery     | Event-driven                                  | Signs outbound requests with HMAC-SHA256                                          | Async Workloads function (fallback: background function + scheduled retry sweep).                                                                            |
-| PostHog ingest proxy | `/ingest/*`                                   | n/a                                                                               | Netlify proxy rewrite to `us.i.posthog.com` (and `us-assets.i.posthog.com` for static assets).                                                               |
+| Surface              | Path                                          | Auth                                                                                  | Contents                                                                                                                                                     |
+| -------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web UI (SPA)         | `/*`                                          | Session cookie                                                                        | Static Vite + React 19 SPA on Netlify CDN with SPA fallback. Calls both the public and private APIs.                                                         |
+| Public API           | `/api/v1/*`                                   | Session cookie (interim); Bearer `mahere_...` API key or session cookie in Public API | Projects, project statuses, items. Nothing else.                                                                                                             |
+| Private app API      | `/api/app/*`                                  | Session cookie only; API keys rejected (401); same-origin/CSRF check on mutations     | Account/profile, account status template, API keys, webhooks + delivery logs, billing (checkout, portal, entitlements and usage), support reports, settings. |
+| Auth                 | `/api/auth/*`                                 | n/a                                                                                   | Better Auth handler, including the Polar plugin's signature-verified webhook receiver.                                                                       |
+| Health               | `/api/health`                                 | none                                                                                  | Liveness and database connectivity check.                                                                                                                    |
+| MCP                  | `/mcp` (POST only, stateless Streamable HTTP) | Bearer API key (Better Auth MCP/OAuth 2.1 later)                                      | Exactly the public API operations exposed as MCP tools.                                                                                                      |
+| Webhook delivery     | Event-driven                                  | Signs outbound requests with HMAC-SHA256                                              | Async Workloads function (fallback: background function + scheduled retry sweep).                                                                            |
+| PostHog ingest proxy | `/ingest/*`                                   | n/a                                                                                   | Netlify proxy rewrite to `us.i.posthog.com` (and `us-assets.i.posthog.com` for static assets).                                                               |
 
 ## Public API and MCP parity
 
-The public surface is defined once in an operation registry (`src/server/operations/`, built in the Public API plan) so REST, MCP, and OpenAPI cannot drift:
+Until the Public API plan introduces the shared operation registry (`src/server/operations/`), API keys, and `/mcp`, `/api/v1/*` is temporarily mounted as plain session-only Hono routes (`requireSameOrigin` + `requireSession`) in `src/server/http/public.ts` (`projects.ts`, `statuses.ts`, `items.ts`). Once the registry lands, the public surface is defined once so REST, MCP, and OpenAPI cannot drift:
 
 - `src/server/http/public.ts` mounts every registered operation under `/api/v1`.
 - `src/server/mcp/server.ts` registers every operation as an MCP tool.
 - The OpenAPI specification is generated from the same registry.
 - A test asserts that the set of REST operations equals the set of MCP tools.
-- Private routes in `src/server/http/app-routes/` are plain Hono routes and are never added to the registry.
+- Private routes in `src/server/http/app-routes/` (including `/api/app/status-template`) are plain Hono routes and are never added to the registry.
 
-Planned public operations:
+Implemented Core public routes (`/api/v1`, interim session-only):
 
-- **Projects:** list, get, create, update, archive, unarchive, delete.
-- **Project statuses:** list (resolved from account template when uncustomised), create, update, reorder, delete (requires `reassignTo`).
-- **Items:** list (filter by status, category, priority, or text), get by id or `KEY-123`, create, update, move (status + rank), delete.
+- **Projects (`src/server/http/public/projects.ts`):** `GET /projects`, `POST /projects`, `GET /projects/:project`, `PATCH /projects/:project`, `POST /projects/:project/archive`, `POST /projects/:project/unarchive`, `DELETE /projects/:project`.
+- **Project statuses (`src/server/http/public/statuses.ts`):** `GET /projects/:project/statuses` (resolved from account template when uncustomised), `POST /projects/:project/statuses`, `PATCH /projects/:project/statuses/:status`, `POST /projects/:project/statuses/reorder`, `DELETE /projects/:project/statuses/:status?reassignTo=...`.
+- **Items (`src/server/http/public/items.ts`):** `GET /projects/:project/items` (filter by status, category, priority, or escaped substring `q`), `POST /projects/:project/items`, `GET /items/:item` (UUID or `KEY-123`), `PATCH /items/:item`, `POST /items/:item/move` (status + fractional-index rank), `DELETE /items/:item`.
+
+## Core services and entitlements
+
+- **`src/server/entitlements/plans.ts`:** defines `PLANS`, `getEntitlements(db, userId)`, `assertCapability`, and `assertWithinLimit`, throwing `DomainError('plan_required', message, 403, { entitlement })`.
+- **`src/server/services/locks.ts` and `events.ts`:** `lockAccount(tx, userId)` runs `ensureAccountDefaults` then locks the user's `billing_accounts` row `FOR UPDATE` to serialise per-user count and status-invariant checks. Every mutating service runs inside `db.transaction(...)` and appends an `item_events` row via `appendEvent` in the same transaction.
+- **`src/server/services/projects.ts`:** user-scoped CRUD with immutable uppercase keys, `maxProjects` enforcement counting archived projects, `403 project_locked` write guards (delete remains allowed on locked projects), and cascade delete.
+- **`src/server/services/statuses.ts`:** template CRUD (`/api/app/status-template`) and project status CRUD (`/api/v1/projects/:project/statuses`). Both enforce `customStatuses` entitlement, `422 invalid_status_invariant` (at least one `unstarted` and one `done` status), exact-set reorder, transactional `reassignTo` with `completed_at` transitions, and position compaction. Project status writes lock the project row, enforce `403 project_locked`, perform copy-on-write on first edit (`ensureProjectStatuses`), and translate stale template status UUIDs via `key`.
+- **`src/server/services/items.ts`:** user-scoped item CRUD and `moveItem` with per-project `item_seq` allocation, `fractional-indexing` ranks, `KEY-123` refs, and `completed_at` transitions on entering/leaving `done`.
 
 ## Layering
 
@@ -120,7 +128,7 @@ Only the directories used by the foundation scaffold exist initially; later plan
 
 1. **Auth (done):** Better Auth + email OTP with separate sign-up (first name only) and sign-in flows, 30-day rolling sessions (refreshed daily, 5-min signed cookie cache), sign-up toggle in `app_meta`, default status template seeding, Free `billing_accounts` row.
 2. **Observability (done on dev; prod project deferred):** PostHog dev project, `/ingest` proxy, browser init + masking + error boundary + opt-out toggle, `posthog-node` in `onError`, source maps.
-3. **Core (plans 04–07):** Projects, statuses (live inheritance, copy-on-write, reassign), items, entitlements enforcement, board UI, Playwright + axe (`04-core-db`, `05-core-api`, `06-core-ui`, `07-core-e2e`).
+3. **Core (plans 04–07):** `04-core-db` and `05-core-api` done (projects, statuses with live inheritance/copy-on-write/reassignment, items, entitlements enforcement, interim session-only `/api/v1` and `/api/app/status-template` routes); `06-core-ui` (board UI) and `07-core-e2e` (Playwright + axe) next.
 4. **Public API + MCP:** Operation registry, `/api/v1`, API keys, rate limits, OpenAPI, `/mcp`, parity tests.
 5. **Billing:** Polar plugin, checkout/portal, webhook sync, grace period and read-only overflow locking, billing UI.
 6. **Webhooks:** Private management API/UI, `item_events` fan-out, signed delivery, retries, SSRF guards.

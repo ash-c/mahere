@@ -8,18 +8,22 @@ import { billingAccounts, itemEvents, items, projects, statuses, user } from '..
 import { DomainError } from '../errors.js';
 import { ensureAccountDefaults } from './account-defaults.js';
 import { createItem, getItem } from './items.js';
-import { createProject } from './projects.js';
+import { createProject, getProject } from './projects.js';
 import {
   assertStatusInvariants,
+  createProjectStatus,
   createTemplateStatus,
+  deleteProjectStatus,
   deleteTemplateStatus,
   listProjectStatuses,
   listTemplateStatuses,
   matchStatus,
+  reorderProjectStatuses,
   reorderTemplateStatuses,
   resolveStatuses,
   resolveStatusTarget,
   serializeStatus,
+  updateProjectStatus,
   updateTemplateStatus,
 } from './statuses.js';
 
@@ -606,5 +610,417 @@ describe('statuses service', () => {
       'not_found',
       404,
     );
+
+    await expectDomainError(
+      () =>
+        createProjectStatus(db, otherId, project.id, {
+          key: 'hijack',
+          name: 'Hijack',
+          category: 'started',
+        }),
+      'not_found',
+      404,
+    );
+    await expectDomainError(
+      () => updateProjectStatus(db, otherId, 'ISO', 'todo', { name: 'Hijack' }),
+      'not_found',
+      404,
+    );
+    await expectDomainError(
+      () =>
+        reorderProjectStatuses(db, otherId, project.id, {
+          statuses: ['backlog', 'todo', 'in_progress', 'done', 'cancelled'],
+        }),
+      'not_found',
+      404,
+    );
+    await expectDomainError(
+      () => deleteProjectStatus(db, otherId, project.id, 'backlog', { reassignTo: 'todo' }),
+      'not_found',
+      404,
+    );
+  });
+
+  it('copies template statuses on first project write, remaps items, emits events, and isolates from later template edits', async () => {
+    const userId = 'status-cow-user';
+    await seedUser(userId, 'status-cow@example.com', 'pro');
+
+    const project = await createProject(db, userId, { key: 'COW', name: 'Copy On Write' });
+    const sibling = await createProject(db, userId, { key: 'SIB', name: 'Sibling Inheriting' });
+    expect(project.statusesCustomizedAt).toBeNull();
+
+    const templateBefore = await listTemplateStatuses(db, userId);
+    const tplTodo = templateBefore.find((s) => s.key === 'todo')!;
+    const tplDone = templateBefore.find((s) => s.key === 'done')!;
+
+    const itemTodo = await createItem(db, userId, project.id, {
+      title: 'Todo item',
+      statusKey: 'todo',
+    });
+    const itemDone = await createItem(db, userId, project.id, {
+      title: 'Done item',
+      statusKey: 'done',
+    });
+    expect(itemTodo.status.id).toBe(tplTodo.id);
+    expect(itemDone.status.id).toBe(tplDone.id);
+
+    // First write triggers copy-on-write
+    const created = await createProjectStatus(db, userId, 'cow', {
+      key: 'in_review',
+      name: 'In Review',
+      category: 'started',
+    });
+    expect(created.projectId).toBe(project.id);
+    expect(created.position).toBe(5);
+
+    // Project is now customised with new status IDs keeping the same keys
+    const updatedProject = await getProject(db, userId, project.id);
+    expect(updatedProject.statusesCustomizedAt).not.toBeNull();
+
+    const projectStatuses = await listProjectStatuses(db, userId, project.id);
+    expect(projectStatuses.map((s) => s.key)).toEqual([
+      'backlog',
+      'todo',
+      'in_progress',
+      'done',
+      'cancelled',
+      'in_review',
+    ]);
+    expect(projectStatuses.every((s) => s.projectId === project.id)).toBe(true);
+
+    const newTodo = projectStatuses.find((s) => s.key === 'todo')!;
+    const newDone = projectStatuses.find((s) => s.key === 'done')!;
+    expect(newTodo.id).not.toBe(tplTodo.id);
+    expect(newDone.id).not.toBe(tplDone.id);
+
+    // Items were remapped to the new project-owned status IDs
+    const reloadedTodo = await getItem(db, userId, itemTodo.item.id);
+    const reloadedDone = await getItem(db, userId, itemDone.item.id);
+    expect(reloadedTodo.status.id).toBe(newTodo.id);
+    expect(reloadedDone.status.id).toBe(newDone.id);
+
+    // Account template is untouched
+    const templateAfter = await listTemplateStatuses(db, userId);
+    expect(templateAfter.map((s) => s.key)).toEqual([
+      'backlog',
+      'todo',
+      'in_progress',
+      'done',
+      'cancelled',
+    ]);
+
+    // Events emitted: project.statuses_customized then status.created with projectId
+    const cowEvents = await db
+      .select()
+      .from(itemEvents)
+      .where(and(eq(itemEvents.userId, userId), eq(itemEvents.projectId, project.id)))
+      .orderBy(asc(itemEvents.createdAt));
+    expect(cowEvents.map((e) => e.type)).toEqual([
+      'project.created',
+      'item.created',
+      'item.created',
+      'project.statuses_customized',
+      'status.created',
+    ]);
+    expect(cowEvents[3]?.payload).toEqual({ copied: 5 });
+    expect(cowEvents[4]?.payload).toEqual({
+      key: 'in_review',
+      name: 'In Review',
+      category: 'started',
+      position: 5,
+    });
+
+    // Later template edit affects inheriting sibling, NOT customised project
+    await updateTemplateStatus(db, userId, 'todo', { name: 'Template Todo Renamed' });
+    const siblingStatuses = await listProjectStatuses(db, userId, sibling.id);
+    expect(siblingStatuses.find((s) => s.key === 'todo')?.name).toBe('Template Todo Renamed');
+    const customStatusesAfterTplEdit = await listProjectStatuses(db, userId, project.id);
+    expect(customStatusesAfterTplEdit.find((s) => s.key === 'todo')?.name).toBe('Todo');
+
+    // Second write on already-customised project does not emit project.statuses_customized again
+    await updateProjectStatus(db, userId, project.id, 'in_review', { name: 'Code Review' });
+    const customizedEvents = await db
+      .select()
+      .from(itemEvents)
+      .where(
+        and(
+          eq(itemEvents.userId, userId),
+          eq(itemEvents.projectId, project.id),
+          eq(itemEvents.type, 'project.statuses_customized'),
+        ),
+      );
+    expect(customizedEvents).toHaveLength(1);
+  });
+
+  it('translates stale template IDs on PATCH and DELETE reassignTo', async () => {
+    const userId = 'status-stale-id-user';
+    await seedUser(userId, 'status-stale-id@example.com', 'pro');
+
+    const tpl = await listTemplateStatuses(db, userId);
+    const tplByKey = new Map(tpl.map((s) => [s.key, s]));
+
+    // Stale template ID on PATCH triggers COW and updates the new project row
+    const patchProj = await createProject(db, userId, { key: 'STLP', name: 'Stale Patch' });
+    const patched = await updateProjectStatus(db, userId, patchProj.id, tplByKey.get('todo')!.id, {
+      name: 'Up Next',
+    });
+    expect(patched.projectId).toBe(patchProj.id);
+    expect(patched.key).toBe('todo');
+    expect(patched.name).toBe('Up Next');
+    expect(patched.id).not.toBe(tplByKey.get('todo')!.id);
+
+    // Stale template IDs on DELETE (:status and reassignTo) trigger COW, remap items, and update completedAt
+    const delProj = await createProject(db, userId, { key: 'STLD', name: 'Stale Delete' });
+    const backlogItem = await createItem(db, userId, delProj.id, {
+      title: 'Move to done',
+      statusKey: 'backlog',
+    });
+    expect(backlogItem.item.completedAt).toBeNull();
+
+    await deleteProjectStatus(db, userId, delProj.id, tplByKey.get('backlog')!.id, {
+      reassignTo: tplByKey.get('done')!.id,
+    });
+
+    const movedItem = await getItem(db, userId, backlogItem.item.id);
+    expect(movedItem.status.key).toBe('done');
+    expect(movedItem.status.id).not.toBe(tplByKey.get('done')!.id);
+    expect(movedItem.item.completedAt).not.toBeNull();
+
+    const delProjStatuses = await listProjectStatuses(db, userId, delProj.id);
+    expect(delProjStatuses.map((s) => [s.key, s.position])).toEqual([
+      ['todo', 0],
+      ['in_progress', 1],
+      ['done', 2],
+      ['cancelled', 3],
+    ]);
+
+    // Deleting a done status reassigning to non-done clears completedAt
+    await createProjectStatus(db, userId, delProj.id, {
+      key: 'shipped',
+      name: 'Shipped',
+      category: 'done',
+    });
+    await deleteProjectStatus(db, userId, delProj.id, 'done', { reassignTo: 'todo' });
+    const clearedItem = await getItem(db, userId, backlogItem.item.id);
+    expect(clearedItem.status.key).toBe('todo');
+    expect(clearedItem.item.completedAt).toBeNull();
+  });
+
+  it('translates stale template IDs on reorder and rejects duplicate template ID + key', async () => {
+    const userId = 'status-stale-reorder-user';
+    await seedUser(userId, 'status-stale-reorder@example.com', 'pro');
+
+    const tpl = await listTemplateStatuses(db, userId);
+    const tplByKey = new Map(tpl.map((s) => [s.key, s]));
+    const reorderProj = await createProject(db, userId, { key: 'STLR', name: 'Stale Reorder' });
+
+    await expectDomainError(
+      () =>
+        reorderProjectStatuses(db, userId, reorderProj.id, {
+          statuses: [tplByKey.get('todo')!.id, 'todo', 'in_progress', 'done', 'cancelled'],
+        }),
+      'validation_error',
+      400,
+    );
+    // Rollback verified: failed reorder left project uncustomised
+    expect((await getProject(db, userId, reorderProj.id)).statusesCustomizedAt).toBeNull();
+
+    const reordered = await reorderProjectStatuses(db, userId, reorderProj.id, {
+      statuses: [
+        tplByKey.get('done')!.id,
+        tplByKey.get('in_progress')!.id,
+        'todo',
+        tplByKey.get('backlog')!.id,
+        tplByKey.get('cancelled')!.id,
+      ],
+    });
+    expect(reordered.map((s) => [s.key, s.position])).toEqual([
+      ['done', 0],
+      ['in_progress', 1],
+      ['todo', 2],
+      ['backlog', 3],
+      ['cancelled', 4],
+    ]);
+    expect(reordered.every((s) => s.projectId === reorderProj.id)).toBe(true);
+  });
+
+  it('blocks project status writes on Free tier and locked projects', async () => {
+    const freeUserId = 'status-proj-free-user';
+    await seedUser(freeUserId, 'status-proj-free@example.com', 'free');
+    const freeProj = await createProject(db, freeUserId, { key: 'FREE', name: 'Free Proj' });
+
+    await expectDomainError(
+      () =>
+        createProjectStatus(db, freeUserId, freeProj.id, {
+          key: 'qa',
+          name: 'QA',
+          category: 'started',
+        }),
+      'plan_required',
+      403,
+      { entitlement: 'customStatuses' },
+    );
+    await expectDomainError(
+      () => updateProjectStatus(db, freeUserId, freeProj.id, 'todo', { name: 'Nope' }),
+      'plan_required',
+      403,
+      { entitlement: 'customStatuses' },
+    );
+    await expectDomainError(
+      () =>
+        reorderProjectStatuses(db, freeUserId, freeProj.id, {
+          statuses: ['todo', 'backlog', 'in_progress', 'done', 'cancelled'],
+        }),
+      'plan_required',
+      403,
+      { entitlement: 'customStatuses' },
+    );
+    await expectDomainError(
+      () => deleteProjectStatus(db, freeUserId, freeProj.id, 'backlog', { reassignTo: 'todo' }),
+      'plan_required',
+      403,
+      { entitlement: 'customStatuses' },
+    );
+
+    const proUserId = 'status-proj-locked-user';
+    await seedUser(proUserId, 'status-proj-locked@example.com', 'pro');
+    const lockedProj = await createProject(db, proUserId, { key: 'LOCK', name: 'Locked' });
+    await db.update(projects).set({ lockedAt: new Date() }).where(eq(projects.id, lockedProj.id));
+
+    await expectDomainError(
+      () =>
+        createProjectStatus(db, proUserId, lockedProj.id, {
+          key: 'qa',
+          name: 'QA',
+          category: 'started',
+        }),
+      'project_locked',
+      403,
+    );
+    await expectDomainError(
+      () => updateProjectStatus(db, proUserId, lockedProj.id, 'todo', { name: 'Nope' }),
+      'project_locked',
+      403,
+    );
+    await expectDomainError(
+      () =>
+        reorderProjectStatuses(db, proUserId, lockedProj.id, {
+          statuses: ['todo', 'backlog', 'in_progress', 'done', 'cancelled'],
+        }),
+      'project_locked',
+      403,
+    );
+    await expectDomainError(
+      () => deleteProjectStatus(db, proUserId, lockedProj.id, 'backlog', { reassignTo: 'todo' }),
+      'project_locked',
+      403,
+    );
+  });
+
+  it('rolls back copy-on-write on invariant and conflict errors', async () => {
+    const proUserId = 'status-proj-rollback-user';
+    await seedUser(proUserId, 'status-proj-rollback@example.com', 'pro');
+
+    const rbProj = await createProject(db, proUserId, { key: 'RBAK', name: 'Rollback' });
+    const tplDone = (await listTemplateStatuses(db, proUserId)).find((s) => s.key === 'done')!;
+    const rbItem = await createItem(db, proUserId, rbProj.id, {
+      title: 'Stay on template',
+      statusKey: 'done',
+    });
+
+    await expectDomainError(
+      () => updateProjectStatus(db, proUserId, rbProj.id, 'todo', { category: 'started' }),
+      'invalid_status_invariant',
+      422,
+    );
+    await expectDomainError(
+      () => deleteProjectStatus(db, proUserId, rbProj.id, 'done', { reassignTo: 'todo' }),
+      'invalid_status_invariant',
+      422,
+    );
+    await expectDomainError(
+      () =>
+        createProjectStatus(db, proUserId, rbProj.id, {
+          key: 'todo',
+          name: 'Dup Todo',
+          category: 'unstarted',
+        }),
+      'conflict',
+      409,
+    );
+
+    // Confirm project is still completely uncustomised after all failed writes
+    const rbProjAfter = await getProject(db, proUserId, rbProj.id);
+    expect(rbProjAfter.statusesCustomizedAt).toBeNull();
+
+    const projectOwnedRows = await db
+      .select()
+      .from(statuses)
+      .where(and(eq(statuses.userId, proUserId), eq(statuses.projectId, rbProj.id)));
+    expect(projectOwnedRows).toHaveLength(0);
+
+    const rbItemAfter = await getItem(db, proUserId, rbItem.item.id);
+    expect(rbItemAfter.status.id).toBe(tplDone.id);
+
+    const rbCowEvents = await db
+      .select()
+      .from(itemEvents)
+      .where(
+        and(
+          eq(itemEvents.userId, proUserId),
+          eq(itemEvents.projectId, rbProj.id),
+          eq(itemEvents.type, 'project.statuses_customized'),
+        ),
+      );
+    expect(rbCowEvents).toHaveLength(0);
+  });
+
+  it('rejects invalid, missing, and incomplete project status writes without customising', async () => {
+    const proUserId = 'status-proj-invalid-user';
+    await seedUser(proUserId, 'status-proj-invalid@example.com', 'pro');
+
+    const proj = await createProject(db, proUserId, { key: 'INVL', name: 'Invalid Writes' });
+
+    await expectDomainError(
+      () => deleteProjectStatus(db, proUserId, proj.id, 'backlog', { reassignTo: 'backlog' }),
+      'validation_error',
+      400,
+    );
+    await expectDomainError(
+      () => deleteProjectStatus(db, proUserId, proj.id, 'backlog', { reassignTo: 'missing' }),
+      'validation_error',
+      400,
+    );
+    await expectDomainError(
+      () =>
+        deleteProjectStatus(db, proUserId, proj.id, '00000000-0000-0000-0000-000000000000', {
+          reassignTo: 'todo',
+        }),
+      'not_found',
+      404,
+    );
+    await expectDomainError(
+      () => updateProjectStatus(db, proUserId, proj.id, 'missing', { name: 'Nope' }),
+      'not_found',
+      404,
+    );
+    await expectDomainError(
+      () =>
+        reorderProjectStatuses(db, proUserId, proj.id, {
+          statuses: ['backlog', 'todo'],
+        }),
+      'validation_error',
+      400,
+    );
+    await expectDomainError(
+      () =>
+        reorderProjectStatuses(db, proUserId, proj.id, {
+          statuses: ['backlog', 'todo', 'in_progress', 'done', 'cancelled', 'extra'],
+        }),
+      'validation_error',
+      400,
+    );
+
+    expect((await getProject(db, proUserId, proj.id)).statusesCustomizedAt).toBeNull();
   });
 });
