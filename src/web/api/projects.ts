@@ -22,8 +22,12 @@ export const fetchProjects = async (filter: ProjectsFilter): Promise<Project[]> 
 
 export const fetchProject = (key: string) => apiFetch(projectPath(key), { schema: projectSchema });
 
-export const useProjects = (filter: ProjectsFilter = 'active') =>
-  useQuery({ queryKey: queryKeys.projects(filter), queryFn: () => fetchProjects(filter) });
+export const useProjects = (filter: ProjectsFilter = 'active', options?: { enabled?: boolean }) =>
+  useQuery({
+    queryKey: queryKeys.projects(filter),
+    queryFn: () => fetchProjects(filter),
+    enabled: options?.enabled,
+  });
 
 export const useProject = (key: string) =>
   useQuery({ queryKey: queryKeys.project(key), queryFn: () => fetchProject(key) });

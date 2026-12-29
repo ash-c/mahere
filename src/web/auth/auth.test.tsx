@@ -163,6 +163,9 @@ describe('Auth web flows', () => {
             ),
           );
         }
+        if (url.includes('/api/v1/projects')) {
+          return Promise.resolve(jsonResponse({ projects: [] }, 200));
+        }
         if (url.includes('/api/auth/sign-out')) {
           signedIn = false;
           return Promise.resolve(jsonResponse({ success: true }, 200));
@@ -199,7 +202,7 @@ describe('Auth web flows', () => {
     await user.type(codeInput, '123456');
     await user.click(screen.getByRole('button', { name: /verify and sign in/i }));
 
-    expect(await screen.findByText('Signed in as ash@example.com · free')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
 
     expect(posthog.stopSessionRecording).toHaveBeenCalled();
     expect(posthog.startSessionRecording).toHaveBeenCalled();
@@ -253,6 +256,9 @@ describe('Auth web flows', () => {
             ),
           );
         }
+        if (url.includes('/api/v1/projects')) {
+          return Promise.resolve(jsonResponse({ projects: [] }, 200));
+        }
         return Promise.resolve(jsonResponse({}, 404));
       }),
     );
@@ -303,7 +309,7 @@ describe('Auth web flows', () => {
       otp: '123456',
       name: 'Ash',
     });
-    expect(await screen.findByText('Signed in as ash@example.com · free')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
   });
 
   it('displays readable errors for signups_closed, invalid code, TOO_MANY_ATTEMPTS, and 429', async () => {

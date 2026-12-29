@@ -30,22 +30,17 @@ describe('AppShell', () => {
     ['free', 'Free'],
     ['pro', 'Pro'],
   ] as const)('renders nav links and the %s plan badge', async (plan, label) => {
-    stubFetch(signedInHandlers({ name: 'Ash', plan }));
+    stubFetch({
+      ...signedInHandlers({ name: 'Ash', plan }),
+      'GET /api/v1/projects': () => jsonResponse({ projects: [] }),
+    });
     renderApp('/app');
 
     const nav = within(await screen.findByRole('navigation', { name: 'Main' }));
     expect(nav.getByRole('link', { name: 'Mahere' })).toHaveAttribute('href', '/app');
     expect(nav.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/app/settings');
     expect(await nav.findByText(label)).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Welcome, Ash' })).toBeInTheDocument();
-  });
-
-  it('greets an account without a name', async () => {
-    stubFetch(signedInHandlers({ name: '', plan: 'free' }));
-    renderApp('/app');
-
-    expect(await screen.findByText('Signed in as ash@example.com · free')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Welcome' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
   });
 
   it('identifies the user by id and plan only, on any authed page', async () => {
