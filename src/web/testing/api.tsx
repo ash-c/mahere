@@ -3,6 +3,7 @@ import { createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
+import type { Project } from '../../shared/projects.js';
 import type { Status } from '../../shared/statuses.js';
 import { App } from '../App.js';
 
@@ -59,6 +60,19 @@ export const createStatus = (overrides: Partial<Status> & Pick<Status, 'key'>): 
 });
 
 const DATE = '2026-12-13T00:00:00.000Z';
+
+export const createProject = (
+  overrides: Partial<Project> & Pick<Project, 'key' | 'name'>,
+): Project => ({
+  id: `proj-${overrides.key.toLowerCase()}`,
+  description: '',
+  archivedAt: null,
+  lockedAt: null,
+  statusesCustomizedAt: null,
+  createdAt: DATE,
+  updatedAt: DATE,
+  ...overrides,
+});
 
 export const signedInHandlers = (
   account: { name: string; plan: 'free' | 'pro' } = { name: 'Ash', plan: 'free' },
