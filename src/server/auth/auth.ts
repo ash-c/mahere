@@ -144,6 +144,21 @@ export const createAuth = ({ db, env, secret, sender, allowlist }: CreateAuthOpt
             await ensureAccountDefaults(db, createdUser.id);
           },
         },
+        update: {
+          before: async (userData) => {
+            if (userData.name === undefined) {
+              return { data: userData };
+            }
+            const normalizedName = normalizeFirstName(userData.name);
+            if (!normalizedName) {
+              throw new APIError('BAD_REQUEST', {
+                code: 'first_name_required',
+                message: 'Please enter your first name.',
+              });
+            }
+            return { data: { ...userData, name: normalizedName } };
+          },
+        },
       },
     },
   });

@@ -2,6 +2,7 @@ import { Badge, Box, Heading, HStack, Link as ChakraLink, Text, VStack } from '@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link as RouterLink } from '@tanstack/react-router';
 import { fetchHealth } from '../api/health.js';
+import { queryKeys } from '../api/queryKeys.js';
 import { authClient } from '../auth/client.js';
 
 const HomePage = () => {
@@ -11,7 +12,7 @@ const HomePage = () => {
     retry: false,
   });
   const session = useQuery({
-    queryKey: ['auth', 'session'],
+    queryKey: queryKeys.session(),
     queryFn: async () => {
       const result = await authClient.getSession();
       return result.data;
