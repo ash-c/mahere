@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { authClient } from '../auth/client.js';
+import { AppShell } from '../components/AppShell.js';
 
 const AuthedLayout = () => {
   const navigate = useNavigate();
@@ -46,7 +47,11 @@ const AuthedLayout = () => {
     return null;
   }
 
-  return <Outlet />;
+  return (
+    <AppShell>
+      <Outlet />
+    </AppShell>
+  );
 };
 
 export const Route = createFileRoute('/_authed')({

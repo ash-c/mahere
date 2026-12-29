@@ -3,6 +3,8 @@ import { emailOTPClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import { AUTH_INTENT_HEADER, type AuthIntent } from '../../shared/auth.js';
 import { meResponseSchema, type MeResponse } from '../../shared/me.js';
+import { apiFetch } from '../api/client.js';
+import { queryKeys } from '../api/queryKeys.js';
 
 export const authClient = createAuthClient({
   plugins: [emailOTPClient()],
@@ -25,20 +27,12 @@ export const sendOtp = (email: string, intent: AuthIntent) =>
     },
   });
 
-export const fetchMe = async (): Promise<MeResponse> => {
-  const response = await fetch('/api/app/me', {
-    credentials: 'same-origin',
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to load account (status ${String(response.status)})`);
-  }
-  const body: unknown = await response.json();
-  return meResponseSchema.parse(body);
-};
+export const fetchMe = (): Promise<MeResponse> =>
+  apiFetch('/api/app/me', { schema: meResponseSchema });
 
 export const useMe = () =>
   useQuery({
-    queryKey: ['app', 'me'],
+    queryKey: queryKeys.me(),
     queryFn: fetchMe,
     retry: false,
   });

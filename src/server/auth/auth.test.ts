@@ -7,6 +7,7 @@ import { createDb, type AppDb } from '../db/client.js';
 import { appMeta, billingAccounts, rateLimit, session, statuses, user } from '../db/schema.js';
 import type { EmailMessage, EmailSender } from '../email/sender.js';
 import { createApp } from '../http/app.js';
+import { createSignedInCookie } from '../testing/auth.js';
 import { createAuth, SESSION_EXPIRES_IN } from './auth.js';
 
 const migrationsDir = resolve(process.cwd(), 'netlify/database/migrations');
@@ -578,6 +579,58 @@ describe('Better Auth email OTP flow', () => {
     expect(Math.abs(extendedExpiresAt - (Date.now() + SESSION_EXPIRES_IN * 1000))).toBeLessThan(
       60_000,
     );
+  });
+
+  it('trims and saves a valid name on update-user, and /api/app/me returns it with the re-set cookie', async () => {
+    const email = 'rename@example.com';
+    const { app, cookie } = await createSignedInCookie(db, email);
+
+    const updateRes = await app.request('http://localhost/api/auth/update-user', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost', cookie },
+      body: JSON.stringify({ name: '  Aroha  ' }),
+    });
+    expect(updateRes.status).toBe(200);
+
+    const stored = await db.select({ name: user.name }).from(user).where(eq(user.email, email));
+    expect(stored[0]?.name).toBe('Aroha');
+
+    const updatedCookie = extractCookieHeader(updateRes);
+    expect(updatedCookie).toContain('mahere.session_data=');
+    const meRes = await app.request('http://localhost/api/app/me', {
+      headers: { cookie: updatedCookie },
+    });
+    expect(meRes.status).toBe(200);
+    expect(await meRes.json()).toMatchObject({ user: { email, name: 'Aroha' } });
+  });
+
+  it('rejects blank, too long, and control-character names on update-user', async () => {
+    const email = 'rename-invalid@example.com';
+    const { app, cookie } = await createSignedInCookie(db, email);
+    const updateUser = (body: Record<string, unknown>) =>
+      app.request('http://localhost/api/auth/update-user', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost', cookie },
+        body: JSON.stringify(body),
+      });
+
+    for (const name of ['   ', 'a'.repeat(FIRST_NAME_MAX_LENGTH + 1), 'As\u0007h']) {
+      const res = await updateUser({ name });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        code: 'first_name_required',
+        message: 'Please enter your first name.',
+      });
+    }
+
+    const imageOnlyRes = await updateUser({ image: 'https://example.com/avatar.png' });
+    expect(imageOnlyRes.status).toBe(200);
+
+    const stored = await db
+      .select({ name: user.name, image: user.image })
+      .from(user)
+      .where(eq(user.email, email));
+    expect(stored[0]).toEqual({ name: 'Test', image: 'https://example.com/avatar.png' });
   });
 
   it('rate-limits the 4th OTP send within 60 seconds with 429', async () => {
