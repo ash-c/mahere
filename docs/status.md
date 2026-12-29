@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)) and plan [05-core-api](plans/05-core-api.md) complete (`core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14), `core/api-projects` in [ash-c/mahere#22](https://github.com/ash-c/mahere/pull/22), `core/api-items` in [ash-c/mahere#24](https://github.com/ash-c/mahere/pull/24), `core/api-status-template` in [ash-c/mahere#25](https://github.com/ash-c/mahere/pull/25), and `core/api-project-statuses` in [ash-c/mahere#26](https://github.com/ash-c/mahere/pull/26)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md). Plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md) (explicit `/sign-up` + `/sign-in` and 30-day rolling sessions) implemented on `auth/signup-sessions`. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-28.
+Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driver` in [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and `core/db-schema` in [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13)) and plan [05-core-api](plans/05-core-api.md) complete (`core/api-foundation` in [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14), `core/api-projects` in [ash-c/mahere#22](https://github.com/ash-c/mahere/pull/22), `core/api-items` in [ash-c/mahere#24](https://github.com/ash-c/mahere/pull/24), `core/api-status-template` in [ash-c/mahere#25](https://github.com/ash-c/mahere/pull/25), and `core/api-project-statuses` in [ash-c/mahere#26](https://github.com/ash-c/mahere/pull/26)), followed by [06-core-ui](plans/06-core-ui.md) and [07-core-e2e](plans/07-core-e2e.md) (amended by [09-email-e2e](plans/09-email-e2e.md)). Plan [08-auth-signup-sessions](plans/08-auth-signup-sessions.md) (explicit `/sign-up` + `/sign-in` and 30-day rolling sessions) implemented on `auth/signup-sessions`. Observability remains live on `mahere-dev`, with production promotion deferred until pre-launch. Last updated: 2026-12-29.
 
 ## Done
 
@@ -39,10 +39,14 @@ Core in progress: plan [04-core-db](plans/04-core-db.md) complete (`core/db-driv
 ## Next
 
 1. Plan [06-core-ui](plans/06-core-ui.md) is unblocked (plan [04-core-db](plans/04-core-db.md) complete via [ash-c/mahere#11](https://github.com/ash-c/mahere/pull/11) and [ash-c/mahere#13](https://github.com/ash-c/mahere/pull/13); plan [05-core-api](plans/05-core-api.md) complete via [ash-c/mahere#14](https://github.com/ash-c/mahere/pull/14), [ash-c/mahere#22](https://github.com/ash-c/mahere/pull/22), [ash-c/mahere#24](https://github.com/ash-c/mahere/pull/24), [ash-c/mahere#25](https://github.com/ash-c/mahere/pull/25), and [ash-c/mahere#26](https://github.com/ash-c/mahere/pull/26)), followed by [07-core-e2e](plans/07-core-e2e.md).
-2. Pick a transactional email provider and verified sending domain before opening production sign-ups.
+2. Prerequisites for plan [09-email-e2e](plans/09-email-e2e.md) and real transactional email (Ash): pick and verify a sending domain in Resend, create a sending-scoped Resend API key, create a Mailosaur inbox (API key + server ID), and install the secrets (`MAHERE_EMAIL_API_KEY` in Netlify UI per site, `MAHERE_EMAIL_FROM` in `ash-c/github-infra`, `MAILOSAUR_API_KEY` + `MAILOSAUR_SERVER_ID` in GitHub Actions and Devin secrets).
 3. Pre-launch (deferred): promote `main` to `release/prod` (`npm run promote`), add a second PostHog project for `mahere-prod` (env vars in `ash-c/github-infra` + `POSTHOG_API_KEY` in Netlify UI), verify Auth on `mahere-prod`, and open production sign-ups.
 
 ## Changes from plan
+
+- **2026-12-29 (Plan 09 — transactional email via Resend + Mailosaur e2e auth, amending plan 07):**
+  - Added plan [09-email-e2e](plans/09-email-e2e.md); amends frozen plan [07-core-e2e](plans/07-core-e2e.md)'s e2e-auth decision so real email delivery via Resend + Mailosaur inbox retrieval is the primary auth channel across local dev, CI, and deployed targets, demotes `MAHERE_E2E_OTP_FILE` to a non-production offline fallback, and adds non-required deployed `e2e-deploy` CI job scope.
+  - Implementation is deferred pending Ash's prerequisites (verified sending domain, sending-scoped Resend API key, Mailosaur inbox, and secrets).
 
 - **2026-12-28 (Core API PR 4 — `ensureAccountDefaults` template seed guard and `DELETE ?reassignTo=` query param):**
   - Updated `ensureAccountDefaults` (`src/server/services/account-defaults.ts`) to insert `DEFAULT_ACCOUNT_STATUSES` only when a user has no template statuses (`project_id IS NULL`), so `lockAccount` and `/api/app/me` never resurrect default statuses deleted by a Pro user.
